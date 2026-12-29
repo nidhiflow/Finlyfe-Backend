@@ -42,13 +42,14 @@ const googleClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : nul
 
 // Dev-only bypasses (demo login, admin login, testuser OTP skip) — disabled in
 // production unless explicitly re-enabled via ALLOW_DEV_BYPASS.
-const DEV_BYPASS_ENABLED = process.env.ALLOW_DEV_BYPASS === 'true' || process.env.NODE_ENV !== 'production';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
+const DEV_BYPASS_ENABLED = !IS_PRODUCTION && process.env.ALLOW_DEV_BYPASS === 'true';
 
 // Temporary kill-switch for email OTP (set DISABLE_OTP=true). Used for the Razorpay
 // verification walkthrough so reviewers can sign up / sign in / reset a password without
 // waiting on an inbox. Every OTP code path below is left intact — unset the variable
 // (or set it to anything other than 'true') and email verification is fully restored.
-const OTP_DISABLED = process.env.DISABLE_OTP === 'true';
+const OTP_DISABLED = !IS_PRODUCTION && process.env.DISABLE_OTP === 'true';
 if (OTP_DISABLED) {
     console.warn('⚠️  DISABLE_OTP=true — email OTP verification is BYPASSED. Do not leave this on in production.');
 }
@@ -74,7 +75,7 @@ const authenticateToken = (req, res, next) => {
 
 // Generate 6-digit OTP
 function generateOTP() {
-    return Math.floor(100000 + Math.random() * 900000).toString();
+    return crypto.randomInt(100000, 1000000).toString();
 }
 
 // Hash device info for fingerprinting
@@ -414,7 +415,7 @@ router.post('/login', otpLimiter, async (req, res) => {
         // Require OTP for EVERY login for extra security, just like the mock originally indicated.
         // Or if inactive for >48 hours (or new device). Letting it require OTP every time for parity.
         // Modify back to old backend semantics: only require OTP if inactive > 48h or new device
-        if (!OTP_DISABLED && (hoursSinceLastLogin > 48 || isNewDevice) && !(DEV_BYPASS_ENABLED && email === 'testuser@finly.com')) {
+        if (!OTP_DISABLED && (hoursSinceLastLogin >= 24 || isNewDevice) && !(DEV_BYPASS_ENABLED && email === 'testuser@finly.com')) {
             // Delete old login OTPs
             await query("DELETE FROM otp_codes WHERE email = $1 AND type = 'login'", [email]);
 
@@ -646,7 +647,7 @@ router.get('/me', authenticateToken, async (req, res) => {
 });
 
 // PUT /api/auth/password — Change password
-router.put('/password', authenticateToken, async (req, res) => {
+router.put('/password', authenticateToken, otpLimiter, async (req, res) => {
     try {
         const { currentPassword, newPassword } = req.body;
 
@@ -667,9 +668,7 @@ router.put('/password', authenticateToken, async (req, res) => {
         
         // Handle OAuth users without password
         if (!user.password) {
-            const hash = bcrypt.hashSync(newPassword, 10);
-            await query('UPDATE users SET password = $1 WHERE id = $2', [hash, req.userId]);
-            return res.json({ message: 'Password updated successfully' });
+            return res.status(400).json({ error: 'Set a password using Forgot Password and email verification.' });
         }
 
         const validPassword = bcrypt.compareSync(currentPassword, user.password);

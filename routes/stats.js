@@ -1,6 +1,7 @@
 import express from 'express';
 import { query, isSavings, getCategoryMetadata } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { getCategoryCatalog } from '../services/categoryCatalog.js';
 
 const router = express.Router();
 
@@ -20,7 +21,7 @@ router.get('/summary', async (req, res) => {
     let sql = `SELECT
                  COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END), 0) AS income,
                  COALESCE(SUM(CASE WHEN t.type = 'expense' AND NOT ${IS_SAVING_SQL} THEN t.amount ELSE 0 END), 0) AS expense,
-                 COALESCE(SUM(CASE WHEN t.type = 'expense' AND ${IS_SAVING_SQL} THEN t.amount ELSE 0 END), 0) AS savings
+                 COALESCE(SUM(CASE WHEN (t.type = 'savings' OR (t.type = 'expense' AND ${IS_SAVING_SQL})) THEN t.amount ELSE 0 END), 0) AS savings
                FROM transactions t
                LEFT JOIN categories c ON t.category_id = c.id
                WHERE t.user_id = $1`;
@@ -29,7 +30,7 @@ router.get('/summary', async (req, res) => {
 
     if (startDate || endDate) {
       if (startDate) { sql += ` AND t.date >= $${idx++}`; params.push(startDate); }
-      if (endDate) { sql += ` AND t.date <= $${idx++}`; params.push(endDate); }
+      if (endDate) { sql += ` AND t.date <= $${idx++}`; params.push(/^\d{4}-\d{2}-\d{2}$/.test(endDate) ? endDate + "T23:59:59.999Z" : endDate); }
     } else if (month) {
       sql += ` AND LEFT(t.date, 7) = $${idx++}`;
       params.push(month);
@@ -41,7 +42,7 @@ router.get('/summary', async (req, res) => {
     const income = parseFloat(row.income);
     const expense = parseFloat(row.expense);
     const savings = parseFloat(row.savings);
-    const balance = income - expense;
+    const balance = income - expense - savings;
 
     res.json({
       income,
@@ -70,7 +71,7 @@ router.get('/finly-score', async (req, res) => {
     let idx = 2;
     if (startDate || endDate) {
       if (startDate) { sql += ` AND t.date >= $${idx++}`; params.push(startDate); }
-      if (endDate) { sql += ` AND t.date <= $${idx++}`; params.push(endDate); }
+      if (endDate) { sql += ` AND t.date <= $${idx++}`; params.push(/^\d{4}-\d{2}-\d{2}$/.test(endDate) ? endDate + "T23:59:59.999Z" : endDate); }
     } else if (month) {
       sql += ` AND LEFT(t.date, 7) = $${idx++}`;
       params.push(month);
@@ -114,38 +115,36 @@ router.get('/finly-score', async (req, res) => {
 router.get('/category-breakdown', async (req, res) => {
   const { month, startDate, endDate } = req.query;
   try {
-    let sql = `SELECT t.category_id, t.type, SUM(t.amount) as total, c.name as category_name, c.icon, c.color
-       FROM transactions t
-       LEFT JOIN categories c ON t.category_id = c.id
-       WHERE t.user_id = $1`;
+    let sql = `SELECT t.category_id,t.subcategory_id,
+       CASE WHEN t.type = 'expense' AND ${IS_SAVING_SQL} THEN 'savings' ELSE t.type END AS type,
+       SUM(t.amount) AS total,c.name AS category_name,c.icon,c.color,sc.name AS subcategory_name
+       FROM transactions t LEFT JOIN categories c ON t.category_id = c.id
+       LEFT JOIN categories sc ON t.subcategory_id = sc.id AND sc.user_id = t.user_id
+       WHERE t.user_id = $1 AND t.type IN ('income','expense','savings')`;
     const params = [req.userId];
     let idx = 2;
-
     if (startDate || endDate) {
       if (startDate) { sql += ` AND t.date >= $${idx++}`; params.push(startDate); }
-      if (endDate) { sql += ` AND t.date <= $${idx++}`; params.push(endDate); }
-    } else if (month) {
-      sql += ` AND LEFT(t.date, 7) = $${idx++}`;
-      params.push(month);
+      if (endDate) { sql += ` AND t.date <= $${idx++}`; params.push(/^\d{4}-\d{2}-\d{2}$/.test(endDate) ? endDate + "T23:59:59.999Z" : endDate); }
+    } else if (month) { sql += ` AND LEFT(t.date, 7) = $${idx++}`; params.push(month); }
+    sql += ` GROUP BY t.category_id,t.subcategory_id,3,c.name,c.icon,c.color,sc.name ORDER BY total DESC`;
+    const [result, catalog] = await Promise.all([query(sql, params), getCategoryCatalog(req.userId)]);
+    const groups = new Map();
+    for (const row of result.rows) {
+      const key = JSON.stringify([row.type, row.category_id]);
+      const local = catalog.find(c => c.id === row.category_id);
+      const meta = getCategoryMetadata(row.category_id, row.category_name, row.icon, row.color);
+      if (!groups.has(key)) groups.set(key, {
+        category_id: row.category_id, category_name: local?.name || meta.name,
+        icon: local?.emoji || meta.icon, color: local?.color || meta.color,
+        type: row.type, total: 0, subcategories: []
+      });
+      const group = groups.get(key); const amount = Number(row.total);
+      group.total += amount;
+      group.subcategories.push({ subcategory_id: row.subcategory_id,
+        name: local?.subs?.find(s => s.id === row.subcategory_id)?.name || row.subcategory_name || "Uncategorized", total: amount });
     }
-
-    sql += ` GROUP BY t.category_id, t.type, c.name, c.icon, c.color ORDER BY total DESC`;
-
-    const result = await query(sql, params);
-    
-    const breakdown = result.rows.map(row => {
-      const catId = row.category_id;
-      const meta = getCategoryMetadata(catId, row.category_name, row.icon, row.color);
-      return {
-        category_id: catId,
-        category_name: meta.name,
-        icon: meta.icon,
-        color: meta.color,
-        type: row.type,
-        total: parseFloat(row.total)
-      };
-    });
-    
+    const breakdown = [...groups.values()].sort((a,b) => b.total - a.total);
     res.json(breakdown);
   } catch (err) {
     console.error('Category breakdown error:', err);

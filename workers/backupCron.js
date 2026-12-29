@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { OAuth2Client } from 'google-auth-library';
 import { query } from '../db/index.js';
+import { buildBackupData } from '../services/backupData.js';
 
 // Dedicated OAuth client for Drive backup — separate from GOOGLE_CLIENT_ID (Sign in with Google).
 const GOOGLE_DRIVE_CLIENT_ID = process.env.GOOGLE_DRIVE_CLIENT_ID;
@@ -12,26 +13,6 @@ async function getAccessToken(refreshToken) {
   const { token } = await client.getAccessToken();
   if (!token) throw new Error('Failed to obtain Google access token from refresh token');
   return token;
-}
-
-async function buildBackupData(userId) {
-  const [transactions, accounts, categories, budgets, goals] = await Promise.all([
-    query('SELECT * FROM transactions WHERE user_id = $1', [userId]),
-    query('SELECT * FROM accounts WHERE user_id = $1', [userId]),
-    query('SELECT * FROM categories WHERE user_id = $1', [userId]),
-    query('SELECT * FROM budgets WHERE user_id = $1', [userId]),
-    query('SELECT * FROM savings_goals WHERE user_id = $1', [userId]),
-  ]);
-
-  return {
-    version: '1.0.0',
-    timestamp: new Date().toISOString(),
-    transactions: transactions.rows,
-    accounts: accounts.rows,
-    categories: categories.rows,
-    budgets: budgets.rows,
-    goals: goals.rows,
-  };
 }
 
 async function uploadBackupToDrive(accessToken, backupData) {
