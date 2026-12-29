@@ -33,8 +33,7 @@ function buildBalancesSql(singleAccount) {
         SELECT t.account_id AS account_id, -t.amount AS delta
         FROM transactions t
         LEFT JOIN categories c ON t.category_id = c.id
-        WHERE t.user_id = $1 AND t.type = 'expense' AND t.account_id IS NOT NULL
-          AND NOT ${IS_SAVING_SQL}
+        WHERE t.user_id = $1 AND t.type IN ('expense','savings') AND t.account_id IS NOT NULL
 
         UNION ALL
 
@@ -140,10 +139,10 @@ router.delete('/:id', async (req, res) => {
   const { id } = req.params;
   const { force } = req.query;
   try {
-    if (force !== 'true') {
-      const txCheck = await query('SELECT count(*) FROM transactions WHERE account_id = $1 AND user_id = $2', [id, req.userId]);
+    {
+      const txCheck = await query('SELECT count(*) FROM transactions WHERE (account_id = $1 OR to_account_id = $1) AND user_id = $2', [id, req.userId]);
       if (parseInt(txCheck.rows[0].count) > 0) {
-        return res.status(400).json({ error: "Account has linked transactions" });
+        return res.status(409).json({ error: "Account has linked transactions. Move or remove those entries before deleting the account." });
       }
     }
     const result = await query('DELETE FROM accounts WHERE id = $1 AND user_id = $2 RETURNING *', [id, req.userId]);

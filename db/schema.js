@@ -79,6 +79,15 @@ export async function syncSchema() {
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS repeat_frequency TEXT;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS subcategory_id TEXT;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS title TEXT;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS repeat_interval INTEGER;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS repeat_day_of_month INTEGER;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS next_due_date TEXT;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS repeat_end_type TEXT;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS repeat_occurrences_total INTEGER;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS repeat_occurrences_current INTEGER DEFAULT 0;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS auto_create BOOLEAN DEFAULT true;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reminder_days_before INTEGER;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
 
       -- AI Chat Messages table
       CREATE TABLE IF NOT EXISTS ai_chat_messages (
@@ -202,6 +211,8 @@ export async function syncSchema() {
       CREATE INDEX IF NOT EXISTS idx_budgets_user_id ON budgets(user_id);
       CREATE INDEX IF NOT EXISTS idx_savings_goals_user_id ON savings_goals(user_id);
       CREATE INDEX IF NOT EXISTS idx_transactions_is_recurring ON transactions(is_recurring);
+      CREATE INDEX IF NOT EXISTS idx_transactions_recurring_due ON transactions(next_due_date) WHERE is_recurring = true AND status = 'active';
+      CREATE INDEX IF NOT EXISTS idx_transactions_occurrence ON transactions(user_id, repeat_group_id, date) WHERE repeat_group_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS idx_page_analytics_page ON page_analytics(page);
       CREATE INDEX IF NOT EXISTS idx_page_analytics_user_id ON page_analytics(user_id);
       CREATE INDEX IF NOT EXISTS idx_page_analytics_visited_at ON page_analytics(visited_at);

@@ -1,4 +1,8 @@
 import express from 'express';
+import { randomUUID } from 'node:crypto';
+import { computeNextDue, isOccurrenceAllowed, normalizeEndType, nextAfterPause, validateSchedule } from '../services/recurrence.js';
+import { validateTransaction } from '../services/transactionValidation.js';
+import { getCategoryCatalog } from '../services/categoryCatalog.js';
 import { query, isSavings } from '../db/index.js';
 import { uploadImage, deleteImage } from '../services/cloudinary.js';
 import { authenticateToken } from '../middleware/auth.js';
@@ -39,7 +43,7 @@ router.get('/', async (req, res) => {
     }
     if (endDate) {
       sql += ` AND t.date <= $${idx++}`;
-      params.push(endDate);
+      params.push(/^\d{4}-\d{2}-\d{2}$/.test(endDate) ? endDate + "T23:59:59.999Z" : endDate);
     }
     if (category_id) {
       sql += ` AND t.category_id = $${idx++}`;
@@ -68,38 +72,53 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Get recurring transactions
+// Recurring schedules, not already posted child transactions.
 router.get('/recurring', async (req, res) => {
   try {
     const result = await query(
-      `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name 
-       FROM transactions t 
-       LEFT JOIN categories c ON t.category_id = c.id 
-       LEFT JOIN accounts a ON t.account_id = a.id 
-       LEFT JOIN accounts a2 ON t.to_account_id = a2.id 
-       WHERE t.user_id = $1 AND (t.is_recurring = true OR t.repeat_group_id IS NOT NULL) 
-       ORDER BY t.date DESC`,
-      [req.userId]
-    );
+      `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name
+       FROM transactions t LEFT JOIN categories c ON t.category_id = c.id
+       LEFT JOIN accounts a ON t.account_id = a.id LEFT JOIN accounts a2 ON t.to_account_id = a2.id
+       WHERE t.user_id = $1 AND t.is_recurring = true ORDER BY t.date DESC`, [req.userId]);
     res.json(result.rows.map(mapTransactionRow));
   } catch (err) {
-    // Fallback if is_recurring column doesn't exist
-    try {
-      const result = await query(
-        `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name 
-         FROM transactions t 
-         LEFT JOIN categories c ON t.category_id = c.id 
-         LEFT JOIN accounts a ON t.account_id = a.id 
-         LEFT JOIN accounts a2 ON t.to_account_id = a2.id 
-         WHERE t.user_id = $1 AND t.repeat_group_id IS NOT NULL 
-         ORDER BY t.date DESC`,
-        [req.userId]
-      );
-      res.json(result.rows.map(mapTransactionRow));
-    } catch (err2) {
-      res.json([]);
-    }
+    console.error('Get recurring error:', err.message);
+    res.status(500).json({ error: 'Could not load recurring transactions' });
   }
+});
+
+router.patch('/:id/recurrence', async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!['active', 'paused'].includes(status)) return res.status(400).json({ error: 'Invalid recurrence status' });
+    const { rows } = await query('SELECT * FROM transactions WHERE id = $1 AND user_id = $2 AND is_recurring = true', [req.params.id, req.userId]);
+    const t = rows[0];
+    if (!t) return res.status(404).json({ error: 'Recurring transaction not found' });
+    if (t.status === 'completed' || t.status === 'expired') return res.status(409).json({ error: 'This schedule has ended' });
+    let nextDue = t.next_due_date;
+    if (status === 'active' && t.status === 'paused') {
+      try { validateSchedule(t); nextDue = nextAfterPause(t).toISOString(); }
+      catch (err) { return res.status(400).json({ error: err.message }); }
+      if (!isOccurrenceAllowed(t, nextDue, t.repeat_occurrences_current || 0))
+        return res.status(409).json({ error: 'This schedule has ended' });
+    }
+    // Compare schedule state to avoid overwriting a worker update after a read.
+    const result = await query(`UPDATE transactions SET status = $1, next_due_date = $2
+      WHERE id = $3 AND user_id = $4 AND is_recurring = true AND status IS NOT DISTINCT FROM $5
+      AND next_due_date IS NOT DISTINCT FROM $6 RETURNING *`, [status, nextDue, t.id, req.userId, t.status, t.next_due_date]);
+    if (!result.rowCount) return res.status(409).json({ error: 'Schedule changed; reload and try again' });
+    res.json(mapTransactionRow(result.rows[0]));
+  } catch (err) { console.error('Recurrence status:', err.message); res.status(500).json({ error: 'Could not update schedule' }); }
+});
+
+// Stop future occurrences without deleting an actual posted financial entry.
+router.delete('/:id/recurrence', async (req, res) => {
+  try {
+    const result = await query(`UPDATE transactions SET is_recurring = false, status = 'completed', next_due_date = NULL
+      WHERE id = $1 AND user_id = $2 AND is_recurring = true RETURNING id`, [req.params.id, req.userId]);
+    if (!result.rowCount) return res.status(404).json({ error: 'Recurring transaction not found' });
+    res.json({ message: 'Schedule stopped; posted transactions retained' });
+  } catch (err) { console.error('Stop recurrence:', err.message); res.status(500).json({ error: 'Could not stop schedule' }); }
 });
 
 // Get single transaction
@@ -119,142 +138,107 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// Create transaction — accepts whatever columns exist in the DB
-router.post('/', async (req, res) => {
-  try {
-    const { 
-      type, amount, category_id, subcategory_id, subcategoryId, account_id, to_account_id, 
-      title, date, note, photo, is_recurring, repeat_frequency,
-      repeat_interval, repeat_day_of_month, repeat_end_type, repeat_occurrences_total,
-      auto_create, reminder_days_before, status, next_due_date
-    } = req.body;
-    const subcatId = subcategory_id || subcategoryId || null;
+// Only fields explicitly permitted by the transaction form can be stored.
+const fields = ['type','amount','category_id','subcategory_id','account_id','to_account_id',
+  'title','note','date','photo','is_recurring','repeat_frequency','repeat_interval',
+  'repeat_day_of_month','next_due_date','repeat_end_type','repeat_end_date',
+  'repeat_occurrences_total','auto_create','reminder_days_before','status'];
 
-    if (!amount || !date) {
-      return res.status(400).json({ error: 'Amount and date are required' });
-    }
-
-    const id = Date.now().toString();
-    let photoUrl = null;
-    if (photo) photoUrl = await uploadImage(photo);
-
-    const description = note || '';
-
-    // Calculate next_due_date if not provided by frontend (though frontend will likely provide it)
-    let calculatedNextDue = next_due_date || null;
-    if (is_recurring && !calculatedNextDue) {
-      const d = new Date(date);
-      if (repeat_frequency === 'daily' || repeat_frequency === 'days') d.setDate(d.getDate() + (repeat_interval || 1));
-      else if (repeat_frequency === 'weekly' || repeat_frequency === 'weeks') d.setDate(d.getDate() + 7 * (repeat_interval || 1));
-      else if (repeat_frequency === 'monthly' || repeat_frequency === 'months') d.setMonth(d.getMonth() + (repeat_interval || 1));
-      else if (repeat_frequency === 'quarterly') d.setMonth(d.getMonth() + 3);
-      else if (repeat_frequency === 'yearly' || repeat_frequency === 'years') d.setFullYear(d.getFullYear() + (repeat_interval || 1));
-      calculatedNextDue = d.toISOString();
-    }
-
-    try {
-      const result = await query(
-        `INSERT INTO transactions (
-          id, user_id, type, amount, category_id, subcategory_id, account_id, to_account_id, 
-          title, note, date, photo, is_recurring, repeat_frequency,
-          repeat_interval, repeat_day_of_month, next_due_date, repeat_end_type, 
-          repeat_occurrences_total, auto_create, reminder_days_before, status
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING *`,
-        [
-          id, req.userId, type || 'expense', amount, category_id || null, subcatId, account_id || null, to_account_id || null, 
-          title || null, description, date, photoUrl, is_recurring || false, repeat_frequency || null,
-          repeat_interval || null, repeat_day_of_month || null, calculatedNextDue, repeat_end_type || null,
-          repeat_occurrences_total || null, auto_create !== false, reminder_days_before || null, status || 'active'
-        ]
-      );
-      return res.status(201).json(mapTransactionRow(result.rows[0]));
-    } catch (insertErr) {
-      console.error('Insert attempt 1 failed:', insertErr.message);
-      // Fallback: try without to_account_id and note (old schema)
-      const result = await query(
-        `INSERT INTO transactions (id, user_id, type, amount, category_id, account_id, date)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-        [id, req.userId, type || 'expense', amount, category_id || null, account_id || null, date]
-      );
-      return res.status(201).json(mapTransactionRow(result.rows[0]));
-    }
-  } catch (err) {
-    console.error('Create transaction error:', err);
-    res.status(500).json({ error: err.message });
+function buildTransaction(body, old = {}) {
+  const t = { ...old };
+  for (const key of fields) {
+    if (Object.hasOwn(body, key) && key !== 'next_due_date' && key !== 'status') t[key] = body[key];
   }
+  if (Object.hasOwn(body, 'subcategoryId')) t.subcategory_id = body.subcategoryId;
+  if (!t.type) t.type = 'expense';
+  // API presents investment/savings expenses as savings; persist the canonical type.
+  if (t.type === 'savings') t.type = 'expense';
+  t.is_recurring = t.is_recurring === true;
+  t.auto_create = t.auto_create !== false;
+  if (t.type === 'transfer') { t.category_id = null; t.subcategory_id = null; }
+  else { t.to_account_id = null; }
+  t.repeat_end_type = normalizeEndType(t.repeat_end_type);
+  t.repeat_interval = t.repeat_interval ?? 1;
+  validateTransaction(t);
+  t.date = new Date(t.date).toISOString();
+  if (t.is_recurring) {
+    if (t.repeat_end_type === 'on_date') t.repeat_end_date = new Date(t.repeat_end_date).toISOString();
+    else t.repeat_end_date = null;
+    if (t.repeat_end_type !== 'after_n') t.repeat_occurrences_total = null;
+    const changed = !old.is_recurring || ['date','repeat_frequency','repeat_interval','repeat_day_of_month'].some(k => String(t[k] ?? '') !== String(old[k] ?? ''));
+    // Re-anchor edited schedules after the latest already-posted child; never repost old dates.
+    const anchor = old.last_posted_date && new Date(old.last_posted_date) > new Date(t.date) ? old.last_posted_date : t.date;
+    t.next_due_date = changed || !old.next_due_date
+      ? computeNextDue(anchor, t.repeat_frequency, t.repeat_interval, t.date, t.repeat_day_of_month).toISOString()
+      : old.next_due_date;
+    t.status = old.is_recurring ? (old.status || 'active') : 'active';
+    if (!isOccurrenceAllowed(t, t.next_due_date, old.repeat_occurrences_current || 0)) {
+      t.status = 'completed'; t.next_due_date = null;
+    }
+  } else {
+    t.next_due_date = null; t.repeat_end_date = null; t.repeat_end_type = null; t.status = 'active';
+    t.repeat_frequency = null; t.repeat_interval = null; t.repeat_day_of_month = null; t.repeat_occurrences_total = null;
+  }
+  return t;
+}
+async function validateReferences(t, userId) {
+  const ids = t.type === 'transfer' ? [t.account_id, t.to_account_id] : [t.account_id];
+  const accounts = await query('SELECT id FROM accounts WHERE user_id = $1 AND id = ANY($2::text[])', [userId, ids]);
+  if (accounts.rowCount !== ids.length) throw new Error('Account not found');
+  if (t.type === 'transfer') return;
+  const catalog = await getCategoryCatalog(userId);
+  const local = catalog.find(c => c.id === t.category_id);
+  if (local) {
+    if (local.type !== t.type) throw new Error('Invalid category for this transaction type');
+    if (t.subcategory_id && !local.subs?.some(sub => sub.id === t.subcategory_id)) throw new Error('Invalid subcategory');
+    return;
+  }
+  // Existing database-backed categories also remain supported.
+  const category = await query('SELECT id, type, parent_id FROM categories WHERE user_id = $1 AND id = $2', [userId, t.category_id]);
+  if (!category.rowCount || category.rows[0].type !== t.type || category.rows[0].parent_id)
+    throw new Error('Invalid category for this transaction type');
+  if (t.subcategory_id) {
+    const sub = await query('SELECT id FROM categories WHERE user_id = $1 AND id = $2 AND parent_id = $3', [userId, t.subcategory_id, t.category_id]);
+    if (!sub.rowCount) throw new Error('Invalid subcategory');
+  }
+}
+router.post('/', async (req, res) => {
+  let t;
+  try { t = buildTransaction(req.body); await validateReferences(t, req.userId); }
+  catch (err) { return res.status(400).json({ error: err.message }); }
+  try {
+    if (t.photo) t.photo = await uploadImage(t.photo);
+    const keys = ['id','user_id',...fields];
+    const values = [randomUUID(), req.userId, ...fields.map(k => t[k] ?? null)];
+    const result = await query(`INSERT INTO transactions (${keys.join(',')})
+      VALUES (${keys.map((_, i) => '$' + (i+1)).join(',')}) RETURNING *`, values);
+    res.status(201).json(mapTransactionRow(result.rows[0]));
+  } catch (err) { console.error('Create transaction:', err.message); res.status(500).json({ error: 'Could not save transaction' }); }
 });
 
-// Update transaction
 router.put('/:id', async (req, res) => {
   try {
-    const { rows: existingRows } = await query('SELECT * FROM transactions WHERE id = $1 AND user_id = $2', [req.params.id, req.userId]);
-    if (existingRows.length === 0) return res.status(404).json({ error: "Transaction not found" });
-
-    const { 
-      type, amount, category_id, subcategory_id, subcategoryId, account_id, to_account_id, 
-      title, date, note, photo, is_recurring, repeat_frequency,
-      repeat_interval, repeat_day_of_month, repeat_end_type, repeat_occurrences_total,
-      auto_create, reminder_days_before, status, next_due_date
-    } = req.body;
-    const subcatId = subcategory_id || subcategoryId || null;
-
-    let photoUrl = photo !== undefined ? photo : existingRows[0].photo;
-    if (photo && !photo.startsWith('http')) {
-      photoUrl = await uploadImage(photo);
-      if (existingRows[0].photo) await deleteImage(existingRows[0].photo);
+    const { rows } = await query(`SELECT t.*, (SELECT MAX(c.date) FROM transactions c
+      WHERE c.user_id = t.user_id AND c.repeat_group_id = t.id) AS last_posted_date
+      FROM transactions t WHERE t.id = $1 AND t.user_id = $2`, [req.params.id, req.userId]);
+    const old = rows[0];
+    if (!old) return res.status(404).json({ error: 'Transaction not found' });
+    let t;
+    try { t = buildTransaction(req.body, old); await validateReferences(t, req.userId); }
+    catch (err) { return res.status(400).json({ error: err.message }); }
+    if (req.body.photo && typeof req.body.photo === 'string' && !req.body.photo.startsWith('http')) {
+      t.photo = await uploadImage(req.body.photo);
     }
-
-    let calculatedNextDue = next_due_date !== undefined ? next_due_date : existingRows[0].next_due_date;
-    if (is_recurring && !calculatedNextDue && existingRows[0].is_recurring !== is_recurring) {
-      const d = new Date(date);
-      if (repeat_frequency === 'daily' || repeat_frequency === 'days') d.setDate(d.getDate() + (repeat_interval || 1));
-      else if (repeat_frequency === 'weekly' || repeat_frequency === 'weeks') d.setDate(d.getDate() + 7 * (repeat_interval || 1));
-      else if (repeat_frequency === 'monthly' || repeat_frequency === 'months') d.setMonth(d.getMonth() + (repeat_interval || 1));
-      else if (repeat_frequency === 'quarterly') d.setMonth(d.getMonth() + 3);
-      else if (repeat_frequency === 'yearly' || repeat_frequency === 'years') d.setFullYear(d.getFullYear() + (repeat_interval || 1));
-      calculatedNextDue = d.toISOString();
-    }
-
-    try {
-      const result = await query(
-        `UPDATE transactions 
-         SET type = $1, amount = $2, category_id = $3, subcategory_id = $4, account_id = $5, to_account_id = $6, title = $7, note = $8, date = $9, photo = $10, is_recurring = $11, repeat_frequency = $12,
-             repeat_interval = $13, repeat_day_of_month = $14, next_due_date = $15, repeat_end_type = $16, repeat_occurrences_total = $17, auto_create = $18, reminder_days_before = $19, status = $20
-         WHERE id = $21 AND user_id = $22 RETURNING *`,
-        [
-          type || existingRows[0].type, amount !== undefined ? amount : existingRows[0].amount, 
-          category_id !== undefined ? category_id : existingRows[0].category_id, 
-          subcatId !== undefined ? subcatId : existingRows[0].subcategory_id, 
-          account_id !== undefined ? account_id : existingRows[0].account_id, 
-          to_account_id !== undefined ? to_account_id : existingRows[0].to_account_id, 
-          title !== undefined ? title : existingRows[0].title,
-          note !== undefined ? note : existingRows[0].note, 
-          date || existingRows[0].date, photoUrl, 
-          is_recurring !== undefined ? is_recurring : existingRows[0].is_recurring, 
-          repeat_frequency !== undefined ? repeat_frequency : existingRows[0].repeat_frequency,
-          repeat_interval !== undefined ? repeat_interval : existingRows[0].repeat_interval,
-          repeat_day_of_month !== undefined ? repeat_day_of_month : existingRows[0].repeat_day_of_month,
-          calculatedNextDue,
-          repeat_end_type !== undefined ? repeat_end_type : existingRows[0].repeat_end_type,
-          repeat_occurrences_total !== undefined ? repeat_occurrences_total : existingRows[0].repeat_occurrences_total,
-          auto_create !== undefined ? auto_create : existingRows[0].auto_create,
-          reminder_days_before !== undefined ? reminder_days_before : existingRows[0].reminder_days_before,
-          status !== undefined ? status : existingRows[0].status,
-          req.params.id, req.userId
-        ]
-      );
-      res.json(mapTransactionRow(result.rows[0]));
-    } catch (updateErr) {
-      console.error('Update attempt 1 failed:', updateErr.message);
-      const result = await query(
-        `UPDATE transactions SET type = $1, amount = $2, category_id = $3, account_id = $4, date = $5 WHERE id = $6 AND user_id = $7 RETURNING *`,
-        [type || existingRows[0].type, amount !== undefined ? amount : existingRows[0].amount, category_id !== undefined ? category_id : existingRows[0].category_id, account_id !== undefined ? account_id : existingRows[0].account_id, date || existingRows[0].date, req.params.id, req.userId]
-      );
-      res.json(mapTransactionRow(result.rows[0]));
-    }
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    const values = fields.map(k => t[k] ?? null);
+    // Compare schedule state to avoid undoing another concurrent scheduler update.
+    const result = await query(`UPDATE transactions SET ${fields.map((k,i) => k + ' = $' + (i+1)).join(', ')}
+      WHERE id = $${fields.length+1} AND user_id = $${fields.length+2}
+      AND next_due_date IS NOT DISTINCT FROM $${fields.length+3}
+      AND status IS NOT DISTINCT FROM $${fields.length+4} RETURNING *`,
+      [...values, old.id, req.userId, old.next_due_date, old.status]);
+    if (!result.rowCount) return res.status(409).json({ error: 'Transaction changed; reload and try again' });
+    res.json(mapTransactionRow(result.rows[0]));
+  } catch (err) { console.error('Update transaction:', err.message); res.status(500).json({ error: 'Could not update transaction' }); }
 });
 
 // Delete transaction
