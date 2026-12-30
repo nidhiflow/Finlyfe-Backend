@@ -1,0 +1,11 @@
+# Managed loan tracking
+
+- A new loan creates a zero-opening liability account and a linked transfer from that loan to the real funding account. The cash asset rises while the liability becomes negative by the same amount. Borrowed principal is not earned income.
+- An already-borrowed loan uses a negative opening outstanding principal instead. It does not credit a bank again. Existing manual loan accounts are not changed automatically.
+- Each repayment atomically posts a bank-to-loan principal transfer and, when nonzero, a bank interest expense. Loan transaction rows are protected from generic edits/deletion; the latest mistaken repayment can be corrected as a pair, with the correction remembered to reject stale retries.
+- The loan detail has original principal, opening principal, start date, lender, type, optional annual rate, maturity/review date and only the last four characters of the reference. Interest estimates use simple daily reducing principal (actual days / 365) and subtract the interest recorded since tracking began. They are not a contractual payoff quote.
+- Full principal repayment alone does not prove all interest/fees are settled. Users explicitly confirm the lender's settlement before the account is marked Closed; history remains.
+- Monthly cash-flow reporting shows loan proceeds and principal paid separately from income, real expenses, savings and Finly Score. The transaction ledger groups the cash received/paid under the corresponding cash-in/out filter, with explicit labels.
+- Daily in-app due/overdue reminders at review time. No outbound push or email notifications are sent for loans.
+- Migration 014 is additive and replay-safe. Both schema definitions are updated because runtime schema reconciliation is still active. Backup snapshots preserve the loan metadata and events and validate their consistency.
+- Paired feature PRs select the matching companion branches in cross-repository CI; main always checks main. Release order: database migration (protected production environment with required reviewer configured), backend, frontend; verify each stage. Keep old clients compatible while the migration is being applied. Credentials and deployment approvals are managed outside source code.

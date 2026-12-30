@@ -43,6 +43,7 @@ export async function syncSchema() {
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES accounts(id) ON DELETE CASCADE;
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS bank_name TEXT;
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS payment_modes TEXT[];
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS loan_details JSONB;
 
       -- Categories table
       CREATE TABLE IF NOT EXISTS categories (
@@ -91,6 +92,9 @@ export async function syncSchema() {
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS auto_create BOOLEAN DEFAULT true;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reminder_days_before INTEGER;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS loan_account_id TEXT;
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS loan_event TEXT;
+      CREATE INDEX IF NOT EXISTS idx_transactions_loan ON transactions(user_id,loan_account_id);
 
       -- Legacy bookmarks retained for SQL migration compatibility.
       CREATE TABLE IF NOT EXISTS bookmarks (
