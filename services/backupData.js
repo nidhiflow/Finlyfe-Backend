@@ -1,5 +1,6 @@
 // Raw snapshot is needed: account API exposes computed balances, not opening balances.
 import { pool } from '../db/index.js';
+import { validMonthlyBalanceSetting } from './monthlyBalance.js';
 import { validateSchedule } from './recurrence.js';
 const tables = {
   categories: ['id','name','type','icon','color','parent_id'],
@@ -14,12 +15,12 @@ export async function buildBackupData(userId) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const data = {version:'3.0.0', timestamp:new Date().toISOString(), owner_id:userId};
+    const data = {version:'3.0.0', timestamp:new Date().toISOString(), owner_id:userId,monthly_balance_preferences:true};
     for (const key of Object.keys(tables)) {
       const {rows} = await client.query('SELECT * FROM '+tableName(key)+' WHERE user_id = $1',[userId]);
       data[key] = rows;
     }
-    const {rows} = await client.query("SELECT key,value FROM settings WHERE user_id = $1 AND key IN ('category_prefs_v1','startDayOfWeek')",[userId]);
+    const {rows} = await client.query("SELECT key,value FROM settings WHERE user_id = $1 AND (key IN ('category_prefs_v1','startDayOfWeek') OR key ~ '^month_balance(_auto)?:')",[userId]);
     data.settings = rows;
     await client.query('COMMIT');
     return data;
@@ -43,6 +44,8 @@ export function prepareBackup(input,userId,legacyMode){
   const warnings=[];
   let data=structuredClone(input);
   delete data.preserveExistingSettings;
+  // An older backup did not capture carry-forward settings. Do not reset them.
+  data.monthly_balance_preferences=data.monthly_balance_preferences===true;
   if(data.version==='2.0.0'){
     data.version='3.0.0';data.goal_contributions=[];
     warnings.push('Version 2 does not include savings contribution history.');
@@ -106,7 +109,8 @@ export function validateBackup(data,userId) {
   for(const row of data.accounts) assert(row.name && row.type && row.balance != null && Number.isFinite(Number(row.balance)),'Invalid account in backup');
   for(const row of data.goals) assert((!row.account_id || accountIds.has(row.account_id)) && (!row.category_id || categoryIds.has(row.category_id)),'Invalid goal reference in backup');
   for(const row of data.goal_contributions)assert(goalIds.has(row.goal_id)&&(!row.account_id||accountIds.has(row.account_id))&&Number(row.amount)>0&&Number.isFinite(Number(row.amount))&&Number.isFinite(+new Date(row.date)),'Invalid goal contribution');
-  assert(data.settings.every(r=>r && ['category_prefs_v1','startDayOfWeek'].includes(r.key) && typeof r.value==='string'),'Invalid settings in backup');
+  assert(data.settings.every(r=>r&&typeof r.value==='string'&&(['category_prefs_v1','startDayOfWeek'].includes(r.key)||validMonthlyBalanceSetting(r.key,r.value))),'Invalid settings in backup');
+  assert(new Set(data.settings.map(r=>r.key)).size===data.settings.length,'Duplicate settings in backup');
   parentFirst(data.accounts); parentFirst(data.categories);
 }
 export async function restoreBackupData(data,userId) {
@@ -124,11 +128,12 @@ export async function restoreBackupData(data,userId) {
       }
     }
     if(!data.preserveExistingSettings) await client.query("DELETE FROM settings WHERE user_id = $1 AND key IN ('category_prefs_v1','startDayOfWeek')",[userId]);
+    if(data.monthly_balance_preferences)await client.query("DELETE FROM settings WHERE user_id=$1 AND (key ~ '^month_balance(_auto)?:')",[userId]);
     for(const row of data.settings) {
       // Mark restored category preferences newer than stale local copies.
       let value=row.value;
       if(row.key==='category_prefs_v1') { const parsed=JSON.parse(value); value=JSON.stringify({...parsed,updatedAt:Date.now()}); }
-      await client.query('INSERT INTO settings(user_id,key,value) VALUES ($1,$2,$3)',[userId,row.key,value]);
+      await client.query('INSERT INTO settings(user_id,key,value) VALUES ($1,$2,$3) ON CONFLICT(user_id,key) DO UPDATE SET value=EXCLUDED.value',[userId,row.key,value]);
     }
     await client.query('COMMIT');
   } catch(err) { await client.query('ROLLBACK'); throw err; }

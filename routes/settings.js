@@ -1,4 +1,5 @@
 import express from 'express';
+import { isMonthlyBalanceKey } from '../services/monthlyBalance.js';
 import { query } from '../db/index.js';
 import { buildBackupData, restoreBackupData, prepareBackup } from '../services/backupData.js';
 import { authenticateToken } from '../middleware/auth.js';
@@ -27,6 +28,8 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const data = req.body;
+  if(!data||typeof data!=='object'||Array.isArray(data))return res.status(400).json({error:'Invalid settings'});
+  if(Object.keys(data).some(isMonthlyBalanceKey))return res.status(400).json({error:'Use the monthly carry-forward controls'});
   try {
     for (const [key, value] of Object.entries(data)) {
       const valStr = typeof value === 'object' ? JSON.stringify(value) : String(value);
