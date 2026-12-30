@@ -20,9 +20,9 @@ export function authenticateToken(req, res, next) {
     return res.status(401).json({ error: 'Access token missing' });
   }
 
-  jwt.verify(token, JWT_SECRET, async (err, decoded) => {
+  jwt.verify(token, JWT_SECRET, {algorithms:["HS256"],maxAge:"7d"}, async (err, decoded) => {
     if (err) {
-      return res.status(403).json({ error: 'Invalid or expired token' });
+      return res.status(401).json({ error: 'Invalid or expired token' });
     }
     req.userId = decoded.id || decoded.userId;
     req.user = { ...decoded, id: req.userId };

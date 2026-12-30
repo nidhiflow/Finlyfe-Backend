@@ -54,6 +54,25 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     const response=await fetch(url+path,{method,headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer '+token}:{}),...extraHeaders},...(body?{body:JSON.stringify(body)}:{})});
     return {status:response.status,body:await response.json()};
   };
+  await t.test('account deletion requires a fresh code; password change revokes old session',async()=>{
+    const bcrypt=(await import('bcryptjs')).default;
+    const password=bcrypt.hashSync('test-old-password',10);
+    await run("INSERT INTO users(id,name,email,password,email_verified) VALUES('security-test','Synthetic','security@example.invalid',$1,true)",[password]);
+    const headers={Authorization:'Bearer '+jwt.sign({id:'security-test'},process.env.JWT_SECRET,{expiresIn:'1h'})};
+    const c=(path,method='GET',body)=>call(path,method,body,true,headers);
+    assert.equal((await c('/auth/account','DELETE')).status,400);
+    assert.equal((await c('/auth/account','DELETE',{code:'111111'})).status,400);
+    assert.equal((await c('/auth/password','PUT',{currentPassword:'test-old-password',newPassword:'test-new-password'})).status,200);
+    assert.equal((await c('/auth/me')).status,401);
+    const fresh={Authorization:'Bearer '+jwt.sign({id:'security-test',ver:1},process.env.JWT_SECRET,{expiresIn:'1h'})};
+    const digest=crypto.createHmac('sha256',process.env.JWT_SECRET).update('delete-account:security-test:1:123456').digest('hex');
+    await run("INSERT INTO otp_codes(id,email,code,type,expires_at) VALUES('delete-otp1','security@example.invalid',$1,'account-delete',NOW()+INTERVAL '5 minutes')",[digest]);
+    assert.equal((await call('/auth/account','DELETE',{code:'654321'},true,fresh)).status,400);
+    assert.equal((await call('/auth/account','DELETE',{code:'123456'},true,fresh)).status,400);
+    await run("INSERT INTO otp_codes(id,email,code,type,expires_at) VALUES('delete-otp2','security@example.invalid',$1,'account-delete',NOW()+INTERVAL '5 minutes')",[digest]);
+    assert.equal((await call('/auth/account','DELETE',{code:'123456'},true,fresh)).status,200);
+    assert.equal((await call('/auth/me','GET',null,true,fresh)).status,401);
+  });
   const date='2026-02-28T18:00:00Z';
   const base={date,account_id:'a',type:'expense',category_id:'food',subcategory_id:'fd1',amount:200};
   await t.test('monthly carry-forward reconciles each account without creating money or altering reports',async()=>{
