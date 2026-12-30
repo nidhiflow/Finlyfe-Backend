@@ -92,6 +92,15 @@ export async function syncSchema() {
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reminder_days_before INTEGER;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active';
 
+      -- Legacy bookmarks retained for SQL migration compatibility.
+      CREATE TABLE IF NOT EXISTS bookmarks (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        transaction_id TEXT NOT NULL REFERENCES transactions(id) ON DELETE CASCADE,
+        created_at TIMESTAMP DEFAULT NOW(),
+        UNIQUE(user_id, transaction_id)
+      );
+
       -- AI Chat Messages table
       CREATE TABLE IF NOT EXISTS ai_chat_messages (
         id TEXT PRIMARY KEY,
@@ -356,6 +365,7 @@ CREATE INDEX IF NOT EXISTS idx_deleted_transactions_expiry ON deleted_transactio
       const { rows: budgetFks } = await client.query(`
         SELECT constraint_name FROM information_schema.table_constraints
         WHERE table_name = 'budgets' AND constraint_type = 'FOREIGN KEY'
+        AND constraint_name LIKE '%category_id%'
       `);
       for (const fk of budgetFks) {
         await client.query(`ALTER TABLE budgets DROP CONSTRAINT IF EXISTS "${fk.constraint_name}"`);
