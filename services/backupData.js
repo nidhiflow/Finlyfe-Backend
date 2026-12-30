@@ -1,11 +1,12 @@
 // Raw snapshot is needed: account API exposes computed balances, not opening balances.
 import { pool } from '../db/index.js';
+import { validPaymentMethod, validPaymentModes } from './paymentMethods.js';
 import { validMonthlyBalanceSetting } from './monthlyBalance.js';
 import { validateSchedule } from './recurrence.js';
 const tables = {
   categories: ['id','name','type','icon','color','parent_id'],
-  accounts: ['id','name','type','balance','icon','color','parent_id','created_at'],
-  transactions: ['id','type','amount','category_id','subcategory_id','account_id','to_account_id','date','note','photo','repeat_group_id','repeat_end_date','is_recurring','repeat_frequency','title','repeat_interval','repeat_day_of_month','next_due_date','repeat_end_type','repeat_occurrences_total','repeat_occurrences_current','auto_create','reminder_days_before','status','created_at'],
+  accounts: ['id','name','type','balance','icon','color','parent_id','created_at','bank_name','payment_modes'],
+  transactions: ['id','type','amount','category_id','subcategory_id','account_id','to_account_id','date','note','photo','repeat_group_id','repeat_end_date','is_recurring','repeat_frequency','title','repeat_interval','repeat_day_of_month','next_due_date','repeat_end_type','repeat_occurrences_total','repeat_occurrences_current','auto_create','reminder_days_before','status','created_at','payment_method'],
   budgets: ['id','category_id','amount','period','created_at'],
   goals: ['id','name','target_amount','current_amount','month','category_id','account_id','target_date','emoji','color','start_date','tracking_mode','type','linked_account','carry_forward','notes','status','created_at'],
   goal_contributions: ['id','goal_id','amount','note','account_id','account_name','date'],
@@ -104,9 +105,10 @@ export function validateBackup(data,userId) {
   const goalIds=new Set(data.goals.map(x=>x.id));
   for(const row of data.transactions) {
     assert(['income','expense','savings','transfer'].includes(row.type) && Number.isFinite(Number(row.amount)) && Number(row.amount)>0 && Number.isFinite(new Date(row.date).getTime()),'Invalid transaction in backup');
+    assert(validPaymentMethod(row.payment_method),'Invalid payment method in backup');
     assert((!row.account_id || accountIds.has(row.account_id)) && (!row.to_account_id || accountIds.has(row.to_account_id)),'Invalid transaction account in backup');
   }
-  for(const row of data.accounts) assert(row.name && row.type && row.balance != null && Number.isFinite(Number(row.balance)),'Invalid account in backup');
+  for(const row of data.accounts) assert(row.name && row.type && row.balance != null && Number.isFinite(Number(row.balance)) && validPaymentModes(row.payment_modes) && (row.bank_name==null || (typeof row.bank_name==='string'&&row.bank_name.length<=120)),'Invalid account in backup');
   for(const row of data.goals) assert((!row.account_id || accountIds.has(row.account_id)) && (!row.category_id || categoryIds.has(row.category_id)),'Invalid goal reference in backup');
   for(const row of data.goal_contributions)assert(goalIds.has(row.goal_id)&&(!row.account_id||accountIds.has(row.account_id))&&Number(row.amount)>0&&Number.isFinite(Number(row.amount))&&Number.isFinite(+new Date(row.date)),'Invalid goal contribution');
   assert(data.settings.every(r=>r&&typeof r.value==='string'&&(['category_prefs_v1','startDayOfWeek'].includes(r.key)||validMonthlyBalanceSetting(r.key,r.value))),'Invalid settings in backup');

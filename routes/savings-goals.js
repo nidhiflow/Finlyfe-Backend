@@ -1,4 +1,5 @@
 import express from 'express';
+import { validDay } from '../services/financialCalendar.js';
 import { randomUUID } from 'node:crypto';
 import { query,pool } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
@@ -26,7 +27,9 @@ async function validate(userId,body,old={}){
     const existing=await query("SELECT id FROM savings_goals WHERE user_id=$1 AND linked_account=$2 AND tracking_mode='Auto' AND status IN ('active','paused') AND id<>$3",[userId,g.linked_account,old.id||'']);
     if(existing.rows.length)throw Error('This account already tracks another active goal');
   }
-  if(g.target_date && (typeof g.target_date!=='string'||g.target_date.length>40))throw Error('Invalid target date');
+  // Preserve an unchanged legacy value; new or revised dates must be true calendar days.
+  if(g.target_date===''||g.target_date==null)g.target_date=null;
+  else if(g.target_date!==old.target_date&&!validDay(g.target_date))throw Error('Select a valid target date');
   if(g.notes && (typeof g.notes!=='string'||g.notes.length>2000))throw Error('Notes are too long');
   g.carry_forward=g.carry_forward===true;
   return g;

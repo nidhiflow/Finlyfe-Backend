@@ -2,7 +2,7 @@
 // Date-only inputs describe calendar days; explicit timestamps retain their instant.
 export const FINANCIAL_TIME_ZONE = 'Asia/Kolkata';
 export const validMonth = value => typeof value === 'string' && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
-const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+export const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value+'T00:00:00Z')) && new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 export function currentFinancialMonth(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA',{timeZone:FINANCIAL_TIME_ZONE,year:'numeric',month:'2-digit'}).formatToParts(now);

@@ -2,6 +2,7 @@ import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { query } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { isLegacyDigitalAccount, validPaymentModes } from '../services/paymentMethods.js';
 
 const router = express.Router();
 
@@ -77,10 +78,12 @@ router.get('/', async (req, res) => {
 
 // Create account
 router.post('/', async (req, res) => {
-  const { name, type, icon, color } = req.body;
+  const { name, type, icon, color, bank_name, payment_modes } = req.body;
   const cleanName = typeof name === 'string' ? name.trim() : '';
   if (!cleanName) return res.status(400).json({ error: 'Account name is required' });
-  if (!type) return res.status(400).json({ error: 'Account type is required' });
+  if (typeof type !== 'string' || !type.trim()) return res.status(400).json({ error: 'Account type is required' });
+  if (isLegacyDigitalAccount(type)) return res.status(400).json({ error: 'UPI is a payment method. Add a bank account and enable UPI instead.' });
+  if (!validPaymentModes(payment_modes) || (bank_name != null && (typeof bank_name !== 'string' || bank_name.length > 120))) return res.status(400).json({error:'Invalid bank or payment methods'});
   const balance = Number(req.body.balance ?? 0);
   if (!Number.isFinite(balance)) return res.status(400).json({ error: 'Opening balance must be a number' });
   // UUID rather than Date.now(): ids are a global primary key, so two creates in the
@@ -88,9 +91,9 @@ router.post('/', async (req, res) => {
   const id = uuidv4();
   try {
     const result = await query(
-      `INSERT INTO accounts (id, user_id, name, type, balance, icon, color)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [id, req.userId, cleanName, type, balance, icon, color]
+      `INSERT INTO accounts (id, user_id, name, type, balance, icon, color, bank_name, payment_modes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+      [id, req.userId, cleanName, type, balance, icon, color, bank_name?.trim()||null, payment_modes??null]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -106,27 +109,23 @@ router.post('/', async (req, res) => {
 // Update account
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, type, balance, icon, color } = req.body;
   try {
-    let result;
-    if (balance !== undefined && balance !== null && balance !== '') {
-      // Balance explicitly provided — update everything including opening balance
-      result = await query(
-        `UPDATE accounts 
-         SET name = $1, type = $2, balance = $3, icon = $4, color = $5
-         WHERE id = $6 AND user_id = $7 RETURNING *`,
-        [name, type, balance, icon, color, id, req.userId]
-      );
-    } else {
-      // Balance NOT provided — preserve the existing opening balance to avoid double-counting
-      result = await query(
-        `UPDATE accounts 
-         SET name = $1, type = $2, icon = $3, color = $4
-         WHERE id = $5 AND user_id = $6 RETURNING *`,
-        [name, type, icon, color, id, req.userId]
-      );
-    }
-    if (result.rows.length === 0) return res.status(404).json({ error: "Account not found" });
+    const existing=(await query('SELECT * FROM accounts WHERE id=$1 AND user_id=$2',[id,req.userId])).rows[0];
+    if(!existing)return res.status(404).json({error:'Account not found'});
+    const fields=['name','type','icon','color','bank_name','payment_modes','balance'];
+    const next={...existing};
+    for(const key of fields)if(Object.hasOwn(req.body,key))next[key]=req.body[key];
+    next.name=typeof next.name==='string'?next.name.trim():'';
+    if(!next.name||typeof next.type!=='string'||!next.type.trim())return res.status(400).json({error:'Account name and type are required'});
+    if(isLegacyDigitalAccount(next.type)&&next.type!==existing.type)return res.status(400).json({error:'UPI is a payment method, not an account type'});
+    if(!validPaymentModes(next.payment_modes)||(next.bank_name!=null&&(typeof next.bank_name!=='string'||next.bank_name.length>120)))return res.status(400).json({error:'Invalid bank or payment methods'});
+    next.bank_name=next.bank_name?.trim()||null;
+    // Older clients can omit new metadata; never overwrite fields they did not send.
+    const keys=fields.filter(k=>Object.hasOwn(req.body,k)&&!(k==='balance'&&(req.body.balance==null||req.body.balance==='')));
+    if(keys.includes('balance')&&!Number.isFinite(Number(next.balance)))return res.status(400).json({error:'Opening balance must be a number'});
+    if(!keys.length)return res.json(await getAccountWithBalance(req.userId,id));
+    const result=await query(`UPDATE accounts SET ${keys.map((k,i)=>k+'=$'+(i+1)).join(',')} WHERE id=$${keys.length+1} AND user_id=$${keys.length+2} RETURNING *`,[...keys.map(k=>next[k]??null),id,req.userId]);
+    if(!result.rows.length)return res.status(404).json({error:'Account not found'});
     const updatedWithBalance = await getAccountWithBalance(req.userId, id);
     res.json(updatedWithBalance || result.rows[0]);
   } catch (err) {

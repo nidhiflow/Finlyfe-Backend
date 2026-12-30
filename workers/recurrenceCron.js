@@ -49,10 +49,10 @@ export async function processRecurringTransactions() {
           if (!existing.rowCount) {
             await client.query(`INSERT INTO transactions (
               id, user_id, type, amount, category_id, subcategory_id, account_id, to_account_id,
-              title, note, date, photo, is_recurring, repeat_group_id
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,$13)`,
+              title, note, date, photo, is_recurring, repeat_group_id, payment_method
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,$13,$14)`,
               [randomUUID(), t.user_id, t.type, t.amount, t.category_id, t.subcategory_id, t.account_id,
-                t.to_account_id, t.title, t.note, dueISO, t.photo, t.id]);
+                t.to_account_id, t.title, t.note, dueISO, t.photo, t.id, t.payment_method??null]);
           }
           generated++;
           due = computeNextDue(due, t.repeat_frequency, t.repeat_interval, t.date, t.repeat_day_of_month);
