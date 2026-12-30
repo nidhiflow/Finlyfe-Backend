@@ -549,6 +549,25 @@
         "x-source-file": "routes/auth.js"
       }
     },
+    "/api/auth/account/delete-code": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_account_delete_code",
+        "summary": "POST /api/auth/account/delete-code",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
     "/api/auth/forgot-password": {
       "post": {
         "tags": [

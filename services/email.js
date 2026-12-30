@@ -32,6 +32,9 @@ function otpEmailHTML(code, type) {
     } else if (type === 'login') {
         title = 'Verify Your Login';
         message = 'Enter this code to complete sign in to your account.';
+    } else if (type === 'account-delete') {
+        title = 'Confirm Account Deletion';
+        message = 'Enter this code only if you intend to permanently delete your Finly account and data.';
     } else {
         title = 'Reset Your Password';
         message = 'You requested a password reset. Enter this code to set your new password.';
@@ -104,7 +107,7 @@ function loginAlertHTML(deviceInfo, ip, isNewDevice) {
 }
 
 export async function sendOTP(email, code, type) {
-    const subjects = { signup: 'Finly — Verify Your Email', login: 'Finly — Verify Your Login', reset: 'Finly — Password Reset Code' };
+    const subjects = { signup: 'Finly — Verify Your Email', login: 'Finly — Verify Your Login', reset: 'Finly — Password Reset Code', 'account-delete': 'Finly — Confirm Account Deletion' };
     const subject = subjects[type] || subjects.reset;
     try {
         await sendEmail(email, subject, otpEmailHTML(code, type));

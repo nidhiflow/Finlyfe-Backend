@@ -102,7 +102,7 @@ router.post('/signup', authLimiter, async (req, res) => {
             await seedDefaultsForUser(userId);
 
             await recordLogin(userId,'email_signup');
-        const token = jwt.sign({ id: userId, email, ver:0 }, JWT_SECRET, { expiresIn: '30d' });
+        const token = jwt.sign({ id: userId, email, ver:0 }, JWT_SECRET, { expiresIn: '7d' });
 
             // Best-effort only — a missing/expired Brevo key must not fail the signup.
             setTimeout(() => sendWelcomeEmail(email, name).catch(() => {}), 2000);
@@ -140,6 +140,7 @@ router.post('/signup', authLimiter, async (req, res) => {
 router.post('/verify-otp', otpLimiter, async (req, res) => {
     try {
         const { code, type } = req.body;
+        if (type != null && !['signup','reset'].includes(type)) return res.status(400).json({error:'Invalid verification purpose'});
         const email = req.body.email?.toLowerCase();
 
         if (!email || !code) {
@@ -187,7 +188,7 @@ router.post('/verify-otp', otpLimiter, async (req, res) => {
 
         // Generate JWT
         await recordLogin(userId,'email_signup');
-        const token = jwt.sign({ id: userId, email, ver:0 }, JWT_SECRET, { expiresIn: '30d' });
+        const token = jwt.sign({ id: userId, email, ver:0 }, JWT_SECRET, { expiresIn: '7d' });
 
         // Send welcome email (small delay to avoid Brevo rate limit)
         setTimeout(() => sendWelcomeEmail(email, otp.name).catch(() => {}), 2000);
@@ -209,6 +210,7 @@ router.post('/verify-otp', otpLimiter, async (req, res) => {
 router.post('/resend-otp', otpLimiter, async (req, res) => {
     try {
         const { type } = req.body;
+        if (type != null && !['signup','login','reset'].includes(type)) return res.status(400).json({error:'Invalid verification purpose'});
         const email = req.body.email?.toLowerCase();
 
         if (!email) {
@@ -324,7 +326,7 @@ router.post('/google', authLimiter, async (req, res) => {
         }
 
         await recordLogin(user.id,'google');
-        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
+        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '7d' });
 
         res.json({
             token,
@@ -366,7 +368,7 @@ router.post('/login', otpLimiter, async (req, res) => {
                 demoRows[0].subscription_tier = 'Premium';
             }
             const demo = demoRows[0];
-            const token = jwt.sign({ id: demo.id, ver:demo.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
+            const token = jwt.sign({ id: demo.id, ver:demo.auth_version||0 }, JWT_SECRET, { expiresIn: '7d' });
             return res.json({ token, user: { id: demo.id, name: demo.name, email: demo.email, subscription_tier: demo.subscription_tier || 'Premium' } });
         }
         // ────────────────────────────────────────────────────────────────────
@@ -425,7 +427,7 @@ router.post('/login', otpLimiter, async (req, res) => {
         }
 
         await recordLogin(user.id,'email_password');
-        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
+        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '7d' });
 
         // Record the device. Previously this only ever UPDATEd — fine when a first-time device
         // was guaranteed to go through verify-login-otp (which INSERTs), but with OTP bypassed
@@ -480,7 +482,7 @@ router.post('/verify-login-otp', otpLimiter, async (req, res) => {
         const user = rows[0];
 
         await recordLogin(user.id,'email_otp');
-        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
+        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '7d' });
 
         // Update device tracking
         const userAgent = req.headers['user-agent'] || 'Unknown';
@@ -650,7 +652,8 @@ router.put('/password', authenticateToken, otpLimiter, async (req, res) => {
         }
 
         const hashedPassword = bcrypt.hashSync(newPassword, 10);
-        await query('UPDATE users SET password = $1 WHERE id = $2', [hashedPassword, req.userId]);
+        const updated = await query('UPDATE users SET password = $1, auth_version=auth_version+1 WHERE id = $2 AND password=$3 RETURNING id', [hashedPassword, req.userId,user.password]);
+        if(!updated.rowCount)return res.status(409).json({error:'Password changed elsewhere. Sign in again.'});
 
         res.json({ message: 'Password changed successfully' });
     } catch (err) {
@@ -705,10 +708,30 @@ async function revokeGoogleToken(token) {
     }
 }
 
-// DELETE /api/auth/account — Delete user account and all data
-router.delete('/account', authenticateToken, async (req, res) => {
+// Fresh proof of mailbox ownership for irreversible deletion, including Google sign-in users.
+const deletionDigest=(user,code)=>crypto.createHmac('sha256',JWT_SECRET).update('delete-account:'+user.id+':'+user.auth_version+':'+code).digest('hex');
+router.post('/account/delete-code', authenticateToken, otpLimiter, async(req,res)=>{
+    const client=await pool.connect();
+    let user,code,id;
     try {
-        const { password } = req.body || {};
+        await client.query('BEGIN');
+        user=(await client.query('SELECT id,email,email_verified,auth_version FROM users WHERE id=$1 FOR UPDATE',[req.userId])).rows[0];
+        if(!user?.email_verified){await client.query('ROLLBACK');return res.status(403).json({error:'Verify your email before requesting deletion, or contact support.'});}
+        code=generateOTP(); id=uuidv4();
+        await client.query("DELETE FROM otp_codes WHERE email=$1 AND type='account-delete'",[user.email]);
+        await client.query("INSERT INTO otp_codes(id,email,code,type,expires_at) VALUES($1,$2,$3,'account-delete',NOW()+INTERVAL '5 minutes')",[id,user.email,deletionDigest(user,code)]);
+        await client.query('COMMIT');
+    } catch(err){await client.query('ROLLBACK');return res.status(500).json({error:'Could not prepare confirmation code'});}
+    finally{client.release();}
+    try{await sendOTP(user.email,code,'account-delete');res.json({message:'Confirmation code sent'});}
+    catch{await query('DELETE FROM otp_codes WHERE id=$1',[id]);res.status(503).json({error:'Could not send email. Try again.'});}
+});
+
+// DELETE /api/auth/account — Delete user account and all data
+router.delete('/account', authenticateToken, otpLimiter, async (req, res) => {
+    try {
+        const { code } = req.body || {};
+        if(typeof code!=='string'||!/^\d{6}$/.test(code))return res.status(400).json({error:'A fresh email confirmation code is required'});
 
         const { rows } = await query('SELECT * FROM users WHERE id = $1', [req.userId]);
         if (rows.length === 0) {
@@ -716,14 +739,6 @@ router.delete('/account', authenticateToken, async (req, res) => {
         }
         const user = rows[0];
 
-        if (password) {
-            if (user.password) {
-                const validPassword = bcrypt.compareSync(password, user.password);
-                if (!validPassword) {
-                    return res.status(401).json({ error: 'Incorrect password' });
-                }
-            }
-        }
 
         // Transaction images live in Cloudinary, not Postgres, so deleting the rows alone would
         // orphan them. Read the URLs now — they're unreachable once the transactions are gone.
@@ -735,6 +750,11 @@ router.delete('/account', authenticateToken, async (req, res) => {
         const client = await pool.connect();
         try {
             await client.query('BEGIN');
+            const current=(await client.query('SELECT id,email,auth_version FROM users WHERE id=$1 FOR UPDATE',[req.userId])).rows[0];
+            if(!current||current.auth_version!==user.auth_version||current.email!==user.email){await client.query('ROLLBACK');return res.status(401).json({error:'Session changed. Sign in again.'});}
+            // Consume on the first attempt, even when incorrect. No unlimited per-code guessing.
+            const challenge=(await client.query("DELETE FROM otp_codes WHERE email=$1 AND type='account-delete' AND used=false AND expires_at>NOW() RETURNING code",[current.email])).rows[0];
+            if(!challenge||challenge.code!==deletionDigest(current,code)){await client.query('COMMIT');return res.status(400).json({error:'Invalid or expired code. Request a new code.'});}
             for (const table of USER_DATA_TABLES) {
                 await client.query(`DELETE FROM ${table} WHERE user_id = $1`, [req.userId]);
             }
