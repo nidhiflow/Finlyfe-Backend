@@ -1,21 +1,15 @@
 import {requirePremium} from '../services/tier.js';
 import express from 'express';
-import { query, isSavings, getCategoryMetadata } from '../db/index.js';
+import { query, getCategoryMetadata } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { appendDateRange, currentFinancialMonth, monthBounds } from '../services/financialCalendar.js';
 import { getMonthlyBalance, saveMonthlyBalanceChoice } from '../services/monthlyBalance.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
+import { legacyAllocationSql, expenseSql, accountJoins, cashFlowSelect, cashFlowSummary } from '../services/cashFlow.js';
 
 const router = express.Router();
 
 router.use(authenticateToken);
-
-// SQL predicate mirroring isSavings() from db/index.js (catId/categoryName/note containing "saving" or "invest")
-const IS_SAVING_SQL = `(
-  LOWER(COALESCE(t.category_id, '')) LIKE '%saving%' OR LOWER(COALESCE(t.category_id, '')) LIKE '%invest%' OR
-  LOWER(COALESCE(c.name, '')) LIKE '%saving%' OR LOWER(COALESCE(c.name, '')) LIKE '%invest%' OR
-  LOWER(COALESCE(t.note, '')) LIKE '%saving%' OR LOWER(COALESCE(t.note, '')) LIKE '%invest%'
-)`;
 
 // A month is a read-only ledger projection; preferences never create transactions.
 router.get('/monthly-balance',async(req,res)=>{
@@ -31,30 +25,11 @@ router.put('/monthly-balance',(req,res,next)=>req.body?.enabled===true?requirePr
 router.get('/summary', async (req, res) => {
   try {
     const { month, startDate, endDate } = req.query;
-    let sql = `SELECT
-                 COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END), 0) AS income,
-                 COALESCE(SUM(CASE WHEN t.type = 'expense' AND NOT ${IS_SAVING_SQL} THEN t.amount ELSE 0 END), 0) AS expense,
-                 COALESCE(SUM(CASE WHEN (t.type = 'savings' OR (t.type = 'expense' AND ${IS_SAVING_SQL})) THEN t.amount ELSE 0 END), 0) AS savings
-               FROM transactions t
-               LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id
-               WHERE t.user_id = $1`;
+    let sql = `SELECT ${cashFlowSelect} FROM transactions t ${accountJoins} WHERE t.user_id=$1`;
     const params = [req.userId];
     sql=appendDateRange(sql,params,{month,startDate,endDate});
-
-    const result = await query(sql, params);
-    const row = result.rows[0];
-
-    const income = parseFloat(row.income);
-    const expense = parseFloat(row.expense);
-    const savings = parseFloat(row.savings);
-    const balance = income - expense - savings;
-
-    res.json({
-      income,
-      expense,
-      balance,
-      savings
-    });
+    const result=await query(sql,params);
+    res.json(cashFlowSummary(result.rows[0]));
   } catch (err) {
     if(err instanceof RangeError)return res.status(400).json({error:err.message});
     console.error('Stats summary error:', err);
@@ -68,7 +43,7 @@ router.get('/finly-score',requirePremium('stats'),async (req, res) => {
     const { month, startDate, endDate } = req.query;
     let sql = `SELECT
                  COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END), 0) AS income,
-                 COALESCE(SUM(CASE WHEN t.type = 'expense' AND NOT ${IS_SAVING_SQL} THEN t.amount ELSE 0 END), 0) AS expense,
+                 COALESCE(SUM(CASE WHEN ${expenseSql()} THEN t.amount ELSE 0 END), 0) AS expense,
                  COUNT(*) AS tx_count
                FROM transactions t
                LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id
@@ -116,7 +91,7 @@ router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
   const { month, startDate, endDate } = req.query;
   try {
     let sql = `SELECT t.category_id,t.subcategory_id,
-       CASE WHEN t.type = 'expense' AND ${IS_SAVING_SQL} THEN 'savings' ELSE t.type END AS type,
+       CASE WHEN ${legacyAllocationSql()} THEN 'savings' ELSE t.type END AS type,
        SUM(t.amount) AS total,c.name AS category_name,c.icon,c.color,sc.name AS subcategory_name
        FROM transactions t LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id
        LEFT JOIN categories sc ON t.subcategory_id = sc.id AND sc.user_id = t.user_id
@@ -153,9 +128,9 @@ router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
 router.get('/daily-expenses',requirePremium('stats'),async (req, res) => {
   const { month } = req.query;
   try {
-    let sql = `SELECT (date::timestamptz AT TIME ZONE 'Asia/Kolkata')::date as day, SUM(amount) as total
-       FROM transactions
-       WHERE user_id = $1 AND type = 'expense'`;
+    let sql = `SELECT (t.date::timestamptz AT TIME ZONE 'Asia/Kolkata')::date as day, SUM(t.amount) as total
+       FROM transactions t
+       WHERE t.user_id = $1 AND ${expenseSql()}`;
     const params = [req.userId];
     sql=appendDateRange(sql,params,{month},'date');
 
@@ -191,17 +166,15 @@ router.get('/notifications', async (req, res) => {
     const budgets = await query(budgetsSql, [userId]);
 
     const expensesSql = `
-      SELECT category_id, amount, note
-      FROM transactions
-      WHERE user_id = $1 AND date::timestamptz >= $2::timestamptz AND date::timestamptz < $3::timestamptz AND type = 'expense'
+      SELECT t.category_id, t.amount
+      FROM transactions t
+      WHERE t.user_id = $1 AND t.date::timestamptz >= $2::timestamptz AND t.date::timestamptz < $3::timestamptz AND ${expenseSql()}
     `;
     const expenses = await query(expensesSql, [userId, monthStart, monthEnd]);
 
     const expensesMap = {};
     expenses.rows.forEach(t => {
       const catId = t.category_id;
-      const isSaving = isSavings(catId, null, t.note);
-      if (isSaving) return; // Exclude savings from budget calculation
 
       const amt = parseFloat(t.amount || 0);
       expensesMap[catId] = (expensesMap[catId] || 0) + amt;

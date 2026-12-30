@@ -9,13 +9,6 @@ const router = express.Router();
 
 router.use(authenticateToken);
 
-// SQL predicate mirroring isSavings() from db/index.js (catId/categoryName/note containing "saving" or "invest")
-const IS_SAVING_SQL = `(
-  LOWER(COALESCE(t.category_id, '')) LIKE '%saving%' OR LOWER(COALESCE(t.category_id, '')) LIKE '%invest%' OR
-  LOWER(COALESCE(c.name, '')) LIKE '%saving%' OR LOWER(COALESCE(c.name, '')) LIKE '%invest%' OR
-  LOWER(COALESCE(t.note, '')) LIKE '%saving%' OR LOWER(COALESCE(t.note, '')) LIKE '%invest%'
-)`;
-
 // Computes each account's running balance (opening balance + income/expense/transfer deltas) in one
 // grouped SQL query instead of pulling every transaction into Node and looping per account.
 function buildBalancesSql(singleAccount) {
@@ -27,14 +20,12 @@ function buildBalancesSql(singleAccount) {
       FROM (
         SELECT t.account_id AS account_id, t.amount AS delta
         FROM transactions t
-        LEFT JOIN categories c ON t.category_id = c.id
         WHERE t.user_id = $1 AND t.type = 'income' AND t.account_id IS NOT NULL
 
         UNION ALL
 
         SELECT t.account_id AS account_id, -t.amount AS delta
         FROM transactions t
-        LEFT JOIN categories c ON t.category_id = c.id
         WHERE t.user_id = $1 AND t.type IN ('expense','savings') AND t.account_id IS NOT NULL
 
         UNION ALL

@@ -79,7 +79,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal((await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{...payment,request_id:'overpay-test-001',principal:200001})).status,400);
     assert.equal((await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{...payment,request_id:'close-test-001',settled:true})).status,400);
     assert.equal((await c('/loans/cash-flow?startDate=2025-01-01&endDate=2025-12-31')).body.proceeds,300000);
-    assert.deepEqual((await c('/stats/summary?startDate=2025-01-01&endDate=2025-12-31')).body,{income:0,expense:5000,balance:-5000,savings:0});
+    assert.deepEqual((await c('/stats/summary?startDate=2025-01-01&endDate=2025-12-31')).body,{income:0,expense:5000,savings:-5000,invested:0,withdrawn:0,legacyAllocated:0,balance:-5000});
     const txs=(await c('/transactions')).body;assert.equal(txs.length,3);
     assert.equal((await c('/transactions/'+encodeURIComponent(txs[0].id),'DELETE')).status,409);
     assert.equal((await c('/transactions/'+encodeURIComponent(txs[0].id),'PUT',{amount:100})).status,409);
@@ -137,7 +137,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     await add('transfer',4000,'2026-01-25T12:00:00Z','carry-a',{to_account_id:'carry-b'});
     await add('income',20000,'2026-01-31T18:30:00Z'); // Feb 1, 00:00 IST
     await add('expense',10000,'2026-02-12T12:00:00Z','carry-b');
-    await add('expense',2000,'2026-02-15T12:00:00Z','carry-a',{category_id:'invest',subcategory_id:'iv1'});
+    await run("INSERT INTO transactions(id,user_id,type,amount,date,account_id,category_id,subcategory_id) VALUES('carry-old-invest','carry','expense',2000,'2026-02-15T12:00:00Z','carry-a','invest','iv1')");
     await add('transfer',1000,'2026-02-22T12:00:00Z','carry-a',{to_account_id:'carry-b'});
     await add('expense',250,'2026-02-20T10:00:00Z','carry-c');
     await add('income',900,'2026-03-01T00:00:00Z');
@@ -149,7 +149,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal(feb.body.unallocatedDifference,0);
     assert.deepEqual(feb.body.accounts.map(a=>[a.name,a.opening,a.newOpening,a.closing]),[['Bank A',41000,0,58000],['Bank B',34000,0,25000],['Credit',-1000,0,-1000],['New account',0,500,250]]);
     const summary=(await c('/stats/summary?month=2026-02')).body;
-    assert.deepEqual(summary,{income:20000,expense:10250,savings:2000,balance:7750});
+    assert.deepEqual(summary,{income:20000,expense:10250,savings:9750,invested:0,withdrawn:0,legacyAllocated:2000,balance:7750});
     assert.deepEqual((await c('/stats/summary?startDate=2026-02-01&endDate=2026-02-28')).body,summary);
     const txs=(await c('/transactions?month=2026-02')).body;
     assert.equal(txs.length,5);assert.equal(txs.some(x=>Number(x.amount)===5000),false);
@@ -268,15 +268,56 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal((await call('/accounts/v','DELETE')).status,404);
   });
   await t.test('cashflow and category totals reconcile including savings and transfers',async()=>{
-    for(const entry of [{...base,type:'income',category_id:'i-salary',subcategory_id:null,amount:1000},base,{...base,category_id:'invest',subcategory_id:'iv1',amount:100},{...base,type:'transfer',to_account_id:'b',amount:300}]) {
+    for(const entry of [{...base,type:'income',category_id:'i-salary',subcategory_id:null,amount:1000},base,{...base,type:'transfer',to_account_id:'b',amount:300}]) {
       const r=await call('/transactions','POST',entry); assert.equal(r.status,201,JSON.stringify(r.body));
     }
+    await run("INSERT INTO transactions(id,user_id,type,amount,date,account_id,category_id,subcategory_id) VALUES('old-invest','u','expense',100,$1,'a','invest','iv1')",[date]);
     const a=await call('/accounts'); assert.equal(a.status,200); assert.deepEqual(a.body.map(x=>[x.id,x.balance]),[['a',400],['b',300]]);
     const s=await call('/stats/summary?startDate=2026-02-01&endDate=2026-02-28');
-    assert.deepEqual(s.body,{income:1000,expense:200,balance:700,savings:100});
+    assert.deepEqual(s.body,{income:1000,expense:200,savings:800,invested:0,withdrawn:0,legacyAllocated:100,balance:700});
     const c=await call('/stats/category-breakdown?month=2026-02'); assert.equal(c.status,200,JSON.stringify(c.body));
     assert.equal(c.body.find(x=>x.category_id==='food').subcategories[0].name,'Breakfast');
     assert.equal((await call('/accounts/b','DELETE')).status,409);
+  });
+
+  await t.test('investments transfer without double-counting; savings, reports, budgets and withdrawals reconcile',async()=>{
+    await run("INSERT INTO users(id,name,email,password,subscription_tier) VALUES('invest-test','Investment Test','invest@example.invalid','x','Premium')");
+    await run("INSERT INTO accounts(id,user_id,name,type,balance,created_at) VALUES ('inv-bank','invest-test','Salary','salary',0,'2025-12-01'),('inv-mf','invest-test','Mutual Fund','investment',0,'2025-12-01'),('inv-fd','invest-test','Fixed Deposit','investment',0,'2025-12-01'),('inv-other','invest-test','Savings','savings',0,'2025-12-01')");
+    const headers={Authorization:'Bearer '+jwt.sign({id:'invest-test'},process.env.JWT_SECRET,{expiresIn:'1h'})};
+    const c=(path,method='GET',body)=>call(path,method,body,true,headers);
+    const add=(type,amount,extra={})=>c('/transactions','POST',{type,amount,date:'2026-02-10T10:00:00Z',account_id:'inv-bank',...extra});
+    assert.equal((await add('income',100000,{category_id:'i-salary'})).status,201);
+    assert.equal((await add('expense',40000,{category_id:'food',subcategory_id:'fd1',note:'Investment-related lunch'})).status,201);
+    assert.equal((await add('transfer',15000,{to_account_id:'inv-mf'})).status,201);
+    assert.equal((await add('transfer',10000,{to_account_id:'inv-fd'})).status,201);
+    const check=async expected=>{
+      for(const path of ['/stats/summary?month=2026-02','/stats/summary?startDate=2026-02-01&endDate=2026-02-28']) assert.deepEqual((await c(path)).body,expected);
+      const month=await c('/stats/monthly-balance?month=2026-02');assert.equal(month.status,200,JSON.stringify(month.body));for(const k of Object.keys(expected))assert.equal(month.body[k],expected[k]);
+      return month.body;
+    };
+    const simple={income:100000,expense:40000,savings:60000,invested:25000,withdrawn:0,legacyAllocated:0,balance:35000};
+    const m=await check(simple); assert.equal(m.liquidClosing,35000);assert.equal(m.closing,60000);assert.equal(m.unallocatedDifference,0);
+    const bank=(await c('/accounts')).body;assert.equal(bank.find(a=>a.id==='inv-bank').balance,35000);assert.equal(bank.find(a=>a.id==='inv-mf').balance,15000);
+    assert.equal((await add('expense',100,{category_id:'invest',subcategory_id:'iv1'})).status,400);
+    assert.equal((await add('expense',100,{category_id:'savings',subcategory_id:'sv1'})).status,400);
+    assert.equal((await add('savings',100,{category_id:'food'})).status,400);
+    // Insurance charges remain expenses even though the old catalog nests them in Investments.
+    assert.equal((await add('expense',1000,{category_id:'invest',subcategory_id:'iv4'})).status,201);
+    assert.equal((await add('transfer',500,{account_id:'inv-mf',to_account_id:'inv-fd'})).status,201);
+    assert.equal((await add('transfer',600,{account_id:'inv-mf',to_account_id:'inv-bank'})).status,201);
+    assert.equal((await add('transfer',700,{to_account_id:'inv-other'})).status,201);
+    await run("INSERT INTO transactions(id,user_id,type,amount,date,account_id,category_id,subcategory_id) VALUES('legacy-inv','invest-test','expense',200,'2026-02-10T12:00:00Z','inv-bank','invest','iv7')");
+    await check({income:100000,expense:41000,savings:59000,invested:25000,withdrawn:600,legacyAllocated:200,balance:34400});
+    const list=(await c('/transactions')).body;
+    assert.equal(list.filter(x=>x.investment_direction==='in').length,2);assert.equal(list.filter(x=>x.investment_direction==='out').length,1);
+    assert.equal((await c('/transactions?type=savings')).body.length,1);
+    assert.equal((await c('/transactions?type=expense')).body.length,2);
+    const daily=(await c('/stats/daily-expenses?month=2026-02')).body;assert.equal(daily.reduce((sum,r)=>sum+r.total,0),41000);
+    const cat=(await c('/stats/category-breakdown?month=2026-02')).body;assert.equal(cat.filter(x=>x.type==='expense').reduce((sum,x)=>sum+x.total,0),41000);
+    assert.equal((await c('/budgets','POST',{category_id:'invest',month:'2026-02',amount:2000})).status,200);
+    assert.equal((await c('/budgets?month=2026-02')).body.categories.find(x=>x.category_id==='invest').spent,1000);
+    assert.equal((await c('/transactions/legacy-inv','PUT',{type:'transfer',to_account_id:'inv-mf'})).status,200);
+    await check({income:100000,expense:41000,savings:59000,invested:25200,withdrawn:600,legacyAllocated:0,balance:34400});
   });
   await t.test('worker catches up once and preserves history on stop',async()=>{
     const past=new Date(Date.now()-3*86400000).toISOString();
