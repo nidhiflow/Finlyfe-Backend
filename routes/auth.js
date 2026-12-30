@@ -5,9 +5,9 @@ import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { OAuth2Client } from 'google-auth-library';
 import rateLimit from 'express-rate-limit';
-import { pool, query, downgradeIfSubscriptionExpired } from '../db/index.js';
+import { pool, query } from '../db/index.js';
 import { seedDefaultsForUser } from '../db/seed.js';
-import { shownTier } from '../services/tier.js';
+import { shownTier, publicUser } from '../services/tier.js';
 import { sendOTP, sendWelcomeEmail, sendLoginAlert } from '../services/email.js';
 import { deleteImage } from '../services/cloudinary.js';
 
@@ -54,25 +54,11 @@ if (OTP_DISABLED) {
     console.warn('⚠️  DISABLE_OTP=true — email OTP verification is BYPASSED. Do not leave this on in production.');
 }
 
-// Middleware to verify JWT token internally for these routes
-const authenticateToken = (req, res, next) => {
-    const authHeader = req.headers['authorization'];
-    const token = authHeader && authHeader.split(' ')[1];
-
-    if (!token) {
-        return res.status(401).json({ error: 'Access token missing' });
-    }
-
-    jwt.verify(token, JWT_SECRET, (err, decoded) => {
-        if (err) {
-            return res.status(403).json({ error: 'Invalid or expired token' });
-        }
-        req.userId = decoded.userId || decoded.id; // Handle both payload versions
-        req.user = decoded;
-        next();
-    });
-};
-
+import {authenticateToken} from '../middleware/auth.js';
+async function recordLogin(id,method){
+  try{await query(`WITH logged AS (UPDATE users SET last_login_at=NOW(),last_active_at=NOW(),last_login_method=$2 WHERE id=$1 RETURNING id)
+    INSERT INTO login_events(id,user_id,method) SELECT $3,id,$2 FROM logged`,[id,method,uuidv4()]);}catch(e){console.warn('Login audit unavailable',e.message);}
+}
 // Generate 6-digit OTP
 function generateOTP() {
     return crypto.randomInt(100000, 1000000).toString();
@@ -115,7 +101,8 @@ router.post('/signup', authLimiter, async (req, res) => {
 
             await seedDefaultsForUser(userId);
 
-            const token = jwt.sign({ id: userId, email }, JWT_SECRET, { expiresIn: '30d' });
+            await recordLogin(userId,'email_signup');
+        const token = jwt.sign({ id: userId, email, ver:0 }, JWT_SECRET, { expiresIn: '30d' });
 
             // Best-effort only — a missing/expired Brevo key must not fail the signup.
             setTimeout(() => sendWelcomeEmail(email, name).catch(() => {}), 2000);
@@ -199,7 +186,8 @@ router.post('/verify-otp', otpLimiter, async (req, res) => {
         await seedDefaultsForUser(userId);
 
         // Generate JWT
-        const token = jwt.sign({ id: userId, email }, JWT_SECRET, { expiresIn: '30d' });
+        await recordLogin(userId,'email_signup');
+        const token = jwt.sign({ id: userId, email, ver:0 }, JWT_SECRET, { expiresIn: '30d' });
 
         // Send welcome email (small delay to avoid Brevo rate limit)
         setTimeout(() => sendWelcomeEmail(email, otp.name).catch(() => {}), 2000);
@@ -303,6 +291,7 @@ router.post('/google', authLimiter, async (req, res) => {
             setTimeout(() => sendWelcomeEmail(email, user.name), 2000);
         } else {
             user = rows[0];
+            if(rows.length!==1 || (user.google_id && user.google_id!==payload.sub) || (!user.google_id && !user.email_verified))return res.status(409).json({error:'Sign in using your existing verified account first.'});
             // Link Google to an existing email/password account on first Google sign-in
             if (!user.google_id) {
                 const { rows: updated } = await query(
@@ -334,11 +323,12 @@ router.post('/google', authLimiter, async (req, res) => {
             );
         }
 
-        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '30d' });
+        await recordLogin(user.id,'google');
+        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
 
         res.json({
             token,
-            user: { id: user.id, name: user.name, email: user.email, photo: user.photo, subscription_tier: shownTier(user.subscription_tier), isAdmin: !!user.is_admin },
+            user: publicUser(user),
         });
     } catch (err) {
         console.error('Google sign-in error:', err);
@@ -376,7 +366,7 @@ router.post('/login', otpLimiter, async (req, res) => {
                 demoRows[0].subscription_tier = 'Premium';
             }
             const demo = demoRows[0];
-            const token = jwt.sign({ id: demo.id }, JWT_SECRET, { expiresIn: '30d' });
+            const token = jwt.sign({ id: demo.id, ver:demo.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
             return res.json({ token, user: { id: demo.id, name: demo.name, email: demo.email, subscription_tier: demo.subscription_tier || 'Premium' } });
         }
         // ────────────────────────────────────────────────────────────────────
@@ -434,7 +424,8 @@ router.post('/login', otpLimiter, async (req, res) => {
             });
         }
 
-        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '30d' });
+        await recordLogin(user.id,'email_password');
+        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
 
         // Record the device. Previously this only ever UPDATEd — fine when a first-time device
         // was guaranteed to go through verify-login-otp (which INSERTs), but with OTP bypassed
@@ -453,7 +444,7 @@ router.post('/login', otpLimiter, async (req, res) => {
 
         res.json({
             token,
-            user: { id: user.id, name: user.name, email: user.email, subscription_tier: shownTier(user.subscription_tier), isAdmin: !!user.is_admin },
+            user: publicUser(user),
         });
     } catch (err) {
         console.error('Login error:', err);
@@ -488,7 +479,8 @@ router.post('/verify-login-otp', otpLimiter, async (req, res) => {
         }
         const user = rows[0];
 
-        const token = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: '30d' });
+        await recordLogin(user.id,'email_otp');
+        const token = jwt.sign({ id: user.id, ver:user.auth_version||0 }, JWT_SECRET, { expiresIn: '30d' });
 
         // Update device tracking
         const userAgent = req.headers['user-agent'] || 'Unknown';
@@ -517,7 +509,7 @@ router.post('/verify-login-otp', otpLimiter, async (req, res) => {
 
         res.json({
             token,
-            user: { id: user.id, name: user.name, email: user.email, subscription_tier: shownTier(user.subscription_tier), isAdmin: !!user.is_admin },
+            user: publicUser(user),
         });
     } catch (err) {
         console.error('Verify login OTP error:', err);
@@ -534,7 +526,7 @@ router.post('/forgot-password', otpLimiter, async (req, res) => {
             return res.status(400).json({ error: 'Email is required' });
         }
 
-        const { rows } = await query('SELECT id FROM users WHERE email = $1', [email]);
+        const { rows } = await query('SELECT id FROM users WHERE email = $1 AND email_verified=true', [email]);
         if (rows.length === 0) {
             // Don't reveal if email exists or not (security)
             return res.json({
@@ -594,35 +586,19 @@ router.post('/reset-password', otpLimiter, async (req, res) => {
                 return res.status(400).json({ error: 'No account found for this email' });
             }
             const hashed = bcrypt.hashSync(newPassword, 10);
-            await query('UPDATE users SET password = $1 WHERE email = $2', [hashed, email]);
+            await query('UPDATE users SET password = $1, auth_version=auth_version+1 WHERE email = $2', [hashed, email]);
             return res.json({ message: 'Password reset successful. You can now sign in with your new password.' });
         }
 
-        const { rows } = await query(
-            "SELECT * FROM otp_codes WHERE email = $1 AND code = $2 AND type = 'reset' AND used = false ORDER BY created_at DESC LIMIT 1",
-            [email, code]
-        );
-
-        if (rows.length === 0) {
-            return res.status(400).json({ error: 'Invalid or expired reset code' });
-        }
-
-        const otp = rows[0];
-
-        if (new Date() > new Date(otp.expires_at)) {
-            return res.status(400).json({ error: 'Reset code has expired. Please request a new one.' });
-        }
-
-        // Update password
-        const hashedPassword = bcrypt.hashSync(newPassword, 10);
-        await query('UPDATE users SET password = $1 WHERE email = $2', [hashedPassword, email]);
-
-        // Mark OTP as used
-        await query('UPDATE otp_codes SET used = true WHERE id = $1', [otp.id]);
-
-        // Clean up
-        await query("DELETE FROM otp_codes WHERE email = $1 AND type = 'reset'", [email]);
-
+        const client=await pool.connect();
+        try{
+          await client.query('BEGIN');
+          const owner=await client.query('SELECT id FROM users WHERE email=$1 AND email_verified=true FOR UPDATE',[email]);
+          const otp=await client.query("DELETE FROM otp_codes WHERE email=$1 AND code=$2 AND type='reset' AND used=false AND expires_at>NOW() RETURNING id",[email,code]);
+          if(!owner.rows.length||!otp.rows.length){await client.query('ROLLBACK');return res.status(400).json({error:'Invalid or expired reset code'});}
+          await client.query('UPDATE users SET password=$1,auth_version=auth_version+1 WHERE email=$2',[bcrypt.hashSync(newPassword,10),email]);
+          await client.query("DELETE FROM otp_codes WHERE email=$1 AND type IN ('reset','login')",[email]);await client.query('COMMIT');
+        }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
         res.json({ message: 'Password reset successful. You can now sign in with your new password.' });
     } catch (err) {
         console.error('Reset password error:', err);
@@ -633,14 +609,11 @@ router.post('/reset-password', otpLimiter, async (req, res) => {
 // GET /api/auth/me
 router.get('/me', authenticateToken, async (req, res) => {
     try {
-        const { rows } = await query('SELECT id, name, email, phone, photo, subscription_tier, subscription_expires_at, is_admin, created_at FROM users WHERE id = $1', [req.userId]);
+        const { rows } = await query('SELECT id, name, email, phone, photo, subscription_tier, subscription_expires_at, subscription_source, is_admin, email_verified, created_at FROM users WHERE id = $1', [req.userId]);
         if (rows.length === 0) {
             return res.status(404).json({ error: 'User not found' });
         }
-        let user = await downgradeIfSubscriptionExpired(rows[0]);
-        user.isAdmin = !!user.is_admin;
-        user.subscription_tier = shownTier(user.subscription_tier);
-        res.json(user);
+        res.json(publicUser(rows[0]));
     } catch (err) {
         res.status(500).json({ error: 'Internal server error' });
     }
@@ -696,18 +669,10 @@ router.put('/profile', authenticateToken, async (req, res) => {
             return res.status(400).json({ error: 'Name is required' });
         }
 
-        // If updating email, check if it's already taken by someone else
-        if (email) {
-            const emailLower = email.toLowerCase();
-            const { rows: existing } = await query('SELECT id FROM users WHERE email = $1 AND id != $2', [emailLower, userId]);
-            if (existing.length > 0) {
-                return res.status(409).json({ error: 'Email is already in use by another account' });
-            }
-        }
-
+        if(email){const current=await query('SELECT email FROM users WHERE id=$1',[userId]);if(current.rows[0]?.email!==email.toLowerCase())return res.status(400).json({error:'Email changes require verification. Contact support.'});}
         // Update user
         const { rows: updated } = await query(
-            'UPDATE users SET name = $1, email = COALESCE($2, email), phone = COALESCE($3, phone), photo = COALESCE($4, photo) WHERE id = $5 RETURNING id, name, email, phone, photo, subscription_tier, email_verified, created_at',
+            'UPDATE users SET name = $1, email = COALESCE($2, email), phone = COALESCE($3, phone), photo = COALESCE($4, photo) WHERE id = $5 RETURNING id, name, email, phone, photo, subscription_tier, subscription_expires_at, subscription_source, is_admin, email_verified, created_at',
             [name, email?.toLowerCase() || null, phone || null, photo || null, userId]
         );
 
@@ -715,7 +680,7 @@ router.put('/profile', authenticateToken, async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        res.json({ message: 'Profile updated successfully', user: updated[0] });
+        res.json({ message: 'Profile updated successfully', user: publicUser(updated[0]) });
     } catch (err) {
         console.error('Update profile error:', err);
         res.status(500).json({ error: 'Internal server error' });
@@ -809,13 +774,13 @@ router.post('/upgrade-subscription', authenticateToken, async (req, res) => {
             return res.status(400).json({ error: 'Invalid subscription tier' });
         }
         const { rows: updated } = await query(
-            'UPDATE users SET subscription_tier = $1 WHERE id = $2 RETURNING id, name, email, phone, photo, subscription_tier, email_verified, created_at',
+            'UPDATE users SET subscription_tier = $1 WHERE id = $2 RETURNING id, name, email, phone, photo, subscription_tier, subscription_expires_at, subscription_source, is_admin, email_verified, created_at',
             [tier, req.userId]
         );
         if (updated.length === 0) {
             return res.status(404).json({ error: 'User not found' });
         }
-        res.json({ message: `Successfully upgraded to ${tier}!`, user: updated[0] });
+        res.json({ message: `Successfully upgraded to ${tier}!`, user: publicUser(updated[0]) });
     } catch (err) {
         console.error('Upgrade subscription error:', err);
         res.status(500).json({ error: 'Internal server error' });

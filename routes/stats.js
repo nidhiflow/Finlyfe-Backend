@@ -1,3 +1,4 @@
+import {requirePremium} from '../services/tier.js';
 import express from 'express';
 import { query, isSavings, getCategoryMetadata } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
@@ -21,7 +22,7 @@ router.get('/monthly-balance',async(req,res)=>{
   try{res.set('Cache-Control','no-store').json(await getMonthlyBalance(req.userId,req.query.month));}
   catch(err){if(err instanceof RangeError)return res.status(400).json({error:err.message});console.error('Monthly balance:',err.message);res.status(500).json({error:'Could not reconcile monthly balance'});}
 });
-router.put('/monthly-balance',async(req,res)=>{
+router.put('/monthly-balance',(req,res,next)=>req.body?.enabled===true?requirePremium('Carry-forward')(req,res,next):next(),async(req,res)=>{
   try{await saveMonthlyBalanceChoice(req.userId,req.body||{});res.set('Cache-Control','no-store').json(await getMonthlyBalance(req.userId,req.body.month));}
   catch(err){if(err instanceof RangeError)return res.status(400).json({error:err.message});console.error('Month preference:',err.message);res.status(500).json({error:'Could not save monthly balance preference'});}
 });
@@ -62,7 +63,7 @@ router.get('/summary', async (req, res) => {
 });
 
 // Get finly score (0-100 scale)
-router.get('/finly-score', async (req, res) => {
+router.get('/finly-score',requirePremium('stats'),async (req, res) => {
   try {
     const { month, startDate, endDate } = req.query;
     let sql = `SELECT
@@ -111,7 +112,7 @@ router.get('/finly-score', async (req, res) => {
 });
 
 // Category breakdown
-router.get('/category-breakdown', async (req, res) => {
+router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
   const { month, startDate, endDate } = req.query;
   try {
     let sql = `SELECT t.category_id,t.subcategory_id,
@@ -149,7 +150,7 @@ router.get('/category-breakdown', async (req, res) => {
 });
 
 // Daily expenses
-router.get('/daily-expenses', async (req, res) => {
+router.get('/daily-expenses',requirePremium('stats'),async (req, res) => {
   const { month } = req.query;
   try {
     let sql = `SELECT (date::timestamptz AT TIME ZONE 'Asia/Kolkata')::date as day, SUM(amount) as total

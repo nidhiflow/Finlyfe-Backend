@@ -1,10 +1,11 @@
+import {publicUser} from '../services/tier.js';
 import express from 'express';
 import crypto from 'crypto';
 import Razorpay from 'razorpay';
 import { v4 as uuidv4 } from 'uuid';
 import { query } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
-import { getPlanAmount } from '../services/planPricing.js';
+import { getPlanAmount, configuredPrices } from '../services/planPricing.js';
 import { validSignature, verifyCapturedPayment, markPaymentPaid } from '../services/paymentIntegrity.js';
 
 const router = express.Router();
@@ -12,7 +13,7 @@ const router = express.Router();
 // Single flag for the whole payments feature — flip to 'true' in .env once real
 // Razorpay keys are in place. While false, every route below (including the
 // webhook) short-circuits with 503 and the Razorpay client is never constructed.
-const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true' && !!process.env.RAZORPAY_KEY_ID && !!process.env.RAZORPAY_KEY_SECRET && !!process.env.RAZORPAY_WEBHOOK_SECRET;
+const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true' && !!process.env.RAZORPAY_KEY_ID && !!process.env.RAZORPAY_KEY_SECRET && !!process.env.RAZORPAY_WEBHOOK_SECRET && !!configuredPrices().monthly && !!configuredPrices().yearly;
 
 const razorpay = PAYMENTS_ENABLED
   ? new Razorpay({
@@ -21,7 +22,7 @@ const razorpay = PAYMENTS_ENABLED
     })
   : null;
 
-router.get('/status',(req,res)=>res.json({enabled:PAYMENTS_ENABLED}));
+router.get('/status',(req,res)=>res.json({enabled:PAYMENTS_ENABLED,prices:PAYMENTS_ENABLED?configuredPrices():{monthly:null,yearly:null},currency:'INR',autoRenewal:false}));
 router.use((req, res, next) => {
   if (!PAYMENTS_ENABLED) {
     return res.status(503).json({ error: 'Payments are temporarily disabled' });
@@ -147,11 +148,11 @@ router.post('/verify-payment', async (req, res) => {
     await markPaymentPaid(paymentRow,verifyCapturedPayment(paymentRow,payment));
 
     const { rows: userRows } = await query(
-      'SELECT id, name, email, phone, photo, subscription_tier, email_verified, created_at FROM users WHERE id = $1',
+      'SELECT id, name, email, phone, photo, subscription_tier, subscription_expires_at, subscription_source, is_admin, email_verified, created_at FROM users WHERE id = $1',
       [req.userId]
     );
 
-    res.json({ success: true, message: 'Payment verified successfully', user: userRows[0] });
+    res.json({ success: true, message: 'Payment verified successfully', user: publicUser(userRows[0]) });
   } catch (err) {
     console.error('Verify payment error:', err);
     res.status(500).json({ success: false, error: 'Payment verified but failed to update subscription' });

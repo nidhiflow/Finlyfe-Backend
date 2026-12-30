@@ -1,3 +1,4 @@
+import {getEntitlement} from '../services/tier.js';
 import cron from 'node-cron';
 import { randomUUID } from 'node:crypto';
 import { pool } from '../db/index.js';
@@ -11,6 +12,7 @@ export async function processRecurringTransactions() {
   running = true;
   try {
     const now = new Date();
+    await pool.query('DELETE FROM deleted_transactions WHERE expires_at<=NOW()');
     const { rows: candidates } = await pool.query(`
       SELECT id FROM transactions WHERE is_recurring = true AND status = 'active'
       AND auto_create = true AND next_due_date IS NOT NULL AND next_due_date <= $1
@@ -27,6 +29,7 @@ export async function processRecurringTransactions() {
         `, [id, now.toISOString()]);
         const t = rows[0];
         if (!t) { await client.query('ROLLBACK'); continue; }
+        if(!(await getEntitlement(t.user_id,client))?.premium){await client.query("UPDATE transactions SET status='paused' WHERE id=$1",[id]);await client.query('COMMIT');continue;}
         try { validateSchedule(t); } catch {
           // Older unsupported or incomplete templates need user review, never guess.
           await client.query("UPDATE transactions SET status = 'paused' WHERE id = $1", [id]);

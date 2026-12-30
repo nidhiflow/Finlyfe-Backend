@@ -28,6 +28,8 @@ delete process.env.GROQ_API_KEY;
 const {default:backup}=await import('../routes/backup.js');
 const {default:payments}=await import('../routes/payments.js');
 const {default:admin}=await import('../routes/admin.js');
+const {default:coupons}=await import('../routes/coupons.js');
+const {default:auth}=await import('../routes/auth.js');
 const {markPaymentPaid,verifyCapturedPayment}=await import('../services/paymentIntegrity.js');
 const {processRecurringTransactions} = await import('../workers/recurrenceCron.js');
 test('isolated PostgreSQL: transaction, account, report and recurrence workflows', async (t) => {
@@ -40,9 +42,10 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
   pool.connect=async()=>({query:run,release(){}});
   await syncSchema();
   await run("INSERT INTO users(id,name,email,password) VALUES ('u','Test','u@example.invalid','x'),('v','Other','v@example.invalid','x')");
+  await run("UPDATE users SET subscription_tier='Premium' WHERE id='u'");
   await run("INSERT INTO accounts(id,user_id,name,type,balance) VALUES ('a','u','Primary','bank',0),('b','u','Secondary','bank',0),('v','v','Private','bank',0)");
   const app=express(); app.use(express.json());
-  app.use('/transactions',transactions); app.use('/accounts',accounts); app.use('/stats',stats); app.use('/settings',settings);app.use('/budgets',budgets);app.use('/goals',goals);app.use('/passkeys',passkeys);app.use('/ai',ai);app.use('/mock-ai',mockAI);app.use('/backup',backup);app.use('/payments',payments);app.use('/admin',admin);
+  app.use('/transactions',transactions); app.use('/accounts',accounts); app.use('/stats',stats); app.use('/settings',settings);app.use('/budgets',budgets);app.use('/goals',goals);app.use('/passkeys',passkeys);app.use('/ai',ai);app.use('/mock-ai',mockAI);app.use('/backup',backup);app.use('/payments',payments);app.use('/admin',admin);app.use('/coupons',coupons);app.use('/auth',auth);
   const server=app.listen(0,'127.0.0.1'); await new Promise(resolve=>server.once('listening',resolve));
   t.after(async()=>{ await new Promise(resolve=>server.close(resolve)); await db.close(); await pool.end(); });
   const url='http://127.0.0.1:'+server.address().port;
@@ -56,6 +59,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
   await t.test('monthly carry-forward reconciles each account without creating money or altering reports',async()=>{
     const {currentFinancialMonth,shiftMonth}=await import('../services/financialCalendar.js');
     await run("INSERT INTO users(id,name,email,password) VALUES('carry','Carry Test','carry@example.invalid','x')");
+    await run("UPDATE users SET subscription_tier='Premium' WHERE id='carry'");
     await run("INSERT INTO accounts(id,user_id,name,type,balance,created_at) VALUES ('carry-a','carry','Bank A','bank',40000,'2025-12-10'),('carry-b','carry','Bank B','bank',30000,'2025-12-10'),('carry-credit','carry','Credit','credit',-1000,'2025-12-10'),('carry-c','carry','New account','cash',500,'2026-02-15'),('carry-future','carry','Later account','bank',2000,'2026-04-01')");
     const headers={Authorization:'Bearer '+jwt.sign({id:'carry'},process.env.JWT_SECRET,{expiresIn:'1h'})};
     const c=(path,method='GET',body)=>call(path,method,body,true,headers);
@@ -118,6 +122,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
   });
   await t.test('real bank accounts retain payment methods, legacy history, date-only goals and balances',async()=>{
     await run("INSERT INTO users(id,name,email,password) VALUES('method','Method Test','method@example.invalid','x')");
+    await run("UPDATE users SET subscription_tier='Premium' WHERE id='method'");
     const headers={Authorization:'Bearer '+jwt.sign({id:'method'},process.env.JWT_SECRET,{expiresIn:'1h'})};
     const m=(path,method='GET',body)=>call(path,method,body,true,headers);
     const bank=await m('/accounts','POST',{name:'Axis Salary',type:'salary',bank_name:'Axis Bank',balance:48000,payment_modes:['upi','netbanking']});
@@ -356,6 +361,33 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     await run("UPDATE users SET is_admin=true WHERE id='u'");
     try{assert.equal((await call('/admin/stats')).status,200);assert.equal((await call('/admin/analytics')).status,200);}
     finally{await run("UPDATE users SET is_admin=false WHERE id='u'");}
+  });
+  await t.test('Free access, promo expiry, privacy and support ownership',async()=>{
+    const vToken=jwt.sign({id:'v'},process.env.JWT_SECRET),vh={Authorization:'Bearer '+vToken};
+    const access=await call('/coupons/status','GET',null,true,vh);assert.equal(access.status,200);assert.equal(access.body.tier,'Free');assert.equal(access.body.freeFeatures.length,4);assert.equal(access.body.premiumFeatures.length,12);
+    assert.equal((await call('/accounts','POST',{name:'Second',type:'salary'},true,vh)).status,403);
+    assert.equal((await call('/stats/finly-score','GET',null,true,vh)).status,403);
+    assert.equal((await call('/admin/dashboard','GET',null,true,vh)).status,403);
+    const ticket=await call('/admin/support','POST',{category:'bug',message:'Example support issue'},true,vh);assert.equal(ticket.status,201);
+    assert.equal((await call('/admin/support')).body.length,0);
+    const coupon=await call('/coupons/redeem','POST',{code:'PG 1011'},true,vh);assert.equal(coupon.status,200,JSON.stringify(coupon.body));assert.equal(coupon.body.user.subscription_tier,'Premium');
+    assert.equal((await call('/coupons/redeem','POST',{code:'PG1011'},true,vh)).status,409);
+    await run("UPDATE users SET subscription_expires_at=NOW()-INTERVAL '1 day' WHERE id='v'");
+    const expired=await call('/coupons/status','GET',null,true,vh);assert.equal(expired.body.tier,'Free');assert.equal(expired.body.promoRedeemed,true);
+    assert.equal((await call('/accounts','POST',{name:'Extra',type:'salary'},true,vh)).status,403);
+    const profile=await call('/auth/me','GET',null,true,vh);assert.equal(profile.body.subscription_tier,'Free');assert.equal('password' in profile.body,false);assert.equal('google_drive_refresh_token' in profile.body,false);
+    await run("UPDATE users SET is_admin=true WHERE id='u'");
+    try{const d=await call('/admin/dashboard');assert.equal(d.status,200);assert.equal('totalTransactionVolume' in d.body,false);const users=await call('/admin/users');assert.equal(users.status,200);assert.equal(users.body.items.some(u=>'password' in u||'google_id' in u),false);assert.equal((await call('/admin/support/all')).body.items.length,1);}finally{await run("UPDATE users SET is_admin=false WHERE id='u'");}
+  });
+  await t.test('manual draft idempotency and undo deletion',async()=>{
+    const payload={...base,request_id:'stable-request-for-test'};
+    const created=await call('/transactions','POST',payload);assert.equal(created.status,201,JSON.stringify(created.body));
+    const replay=await call('/transactions','POST',payload);assert.equal(replay.status,200);assert.equal(replay.body.id,created.body.id);
+    assert.equal((await call('/transactions','POST',{...payload,amount:555})).status,409);
+    assert.equal((await call('/transactions/'+created.body.id,'DELETE')).status,200);
+    assert.equal((await call('/transactions/'+created.body.id+'/undo','POST',{},true,{Authorization:'Bearer '+jwt.sign({id:'v'},process.env.JWT_SECRET)})).status,404);
+    assert.equal((await call('/transactions/'+created.body.id+'/undo','POST',{})).status,200);
+    assert.equal((await call('/transactions/'+created.body.id)).status,200);
   });
   await t.test('captured payments grant subscriptions once and reject inconsistent captures',async()=>{
     await run("INSERT INTO payments(id,order_id,user_id,plan,billing_cycle,amount) VALUES('pay','order-1','u','Premium','monthly',9900)");

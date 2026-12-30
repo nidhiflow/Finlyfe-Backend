@@ -37,7 +37,7 @@ export async function markPaymentPaid(paymentRow,razorpayPaymentId){
     if(u.subscription_tier!=='Pro'&&!(u.subscription_tier===row.plan&&!prior)){
       const base=u.subscription_tier===row.plan&&prior&&prior>now?prior:now;
       const expiry=extendPlanExpiry(base,row.billing_cycle);
-      await client.query('UPDATE users SET subscription_tier=$1,subscription_expires_at=$2 WHERE id=$3',[row.plan,expiry.toISOString(),row.user_id]);
+      await client.query("UPDATE users SET subscription_tier=$1,subscription_expires_at=$2,subscription_source='paid' WHERE id=$3",[row.plan,expiry.toISOString(),row.user_id]);
     }
     await client.query("UPDATE payments SET status='paid',razorpay_payment_id=$1,updated_at=NOW() WHERE id=$2",[razorpayPaymentId,row.id]);
     await client.query('COMMIT');

@@ -1,3 +1,4 @@
+import {requirePremium} from '../services/tier.js';
 import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { query, pool } from '../db/index.js';
@@ -36,7 +37,7 @@ router.get('/', async (req,res)=>{
     res.json({categories:rows.map(r=>({...r,spent:spend.get(r.category_id)||0}))});
   } catch(err){console.error('Get budgets:',err.message);res.status(500).json({error:'Could not load budgets'});}
 });
-router.post('/',async(req,res)=>{
+router.post('/',requirePremium('budgets'),async(req,res)=>{
   const data=Array.isArray(req.body)?req.body:[req.body];
   if(!data.length||data.length>100)return res.status(400).json({error:'Invalid budget list'});
   for(const b of data) if(!b||!validMonth(b.month)||!validAmount(b.amount)||!(await validateCategory(req.userId,b.category_id)))
@@ -54,7 +55,7 @@ router.post('/',async(req,res)=>{
   }catch(err){await client.query('ROLLBACK');console.error('Save budgets:',err.message);res.status(500).json({error:'Could not save budgets'});}
   finally{client.release();}
 });
-router.put('/:id',async(req,res)=>{
+router.put('/:id',requirePremium('budgets'),async(req,res)=>{
   const {amount,category_id,month}=req.body;
   if(!validAmount(amount)|| (category_id!==undefined&&!(await validateCategory(req.userId,category_id))) || (month!==undefined&&!validMonth(month)))
     return res.status(400).json({error:'Invalid budget'});

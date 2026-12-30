@@ -1,3 +1,4 @@
+import {requirePremium} from '../services/tier.js';
 import express from 'express';
 import { validDay } from '../services/financialCalendar.js';
 import { randomUUID } from 'node:crypto';
@@ -51,7 +52,7 @@ router.get('/',async(req,res)=>{
     }));
   }catch(err){console.error('Get goals:',err.message);res.status(500).json({error:'Unable to load goals'});}
 });
-router.post('/',async(req,res)=>{
+router.post('/',requirePremium('savings-goals'),async(req,res)=>{
   let g;try{g=await validate(req.userId,req.body);}catch(err){return res.status(400).json({error:err.message});}
   try{
     const keys=['id','user_id',...fields];const vals=[randomUUID(),req.userId,...fields.map(k=>g[k]??null)];
@@ -59,7 +60,7 @@ router.post('/',async(req,res)=>{
     res.status(201).json(result.rows[0]);
   }catch(err){console.error('Create goal:',err.message);res.status(500).json({error:'Could not create goal'});}
 });
-router.put('/:id',async(req,res)=>{
+router.put('/:id',requirePremium('savings-goals'),async(req,res)=>{
   const {rows}=await query('SELECT * FROM savings_goals WHERE id=$1 AND user_id=$2',[req.params.id,req.userId]);
   if(!rows[0])return res.status(404).json({error:'Goal not found'});
   let g;try{g=await validate(req.userId,req.body,rows[0]);}catch(err){return res.status(400).json({error:err.message});}
@@ -73,7 +74,7 @@ router.put('/:id',async(req,res)=>{
     res.json(result.rows[0]);
   }catch(err){res.status(500).json({error:'Could not update goal'});}
 });
-router.post('/:id/record',async(req,res)=>{
+router.post('/:id/record',requirePremium('savings-goals'),async(req,res)=>{
   const {amount,note,account_id,request_id=randomUUID()}=req.body;
   if(!money(amount)||Number(amount)<=0|| (note!==undefined&&(typeof note!=='string'||note.length>1000))||typeof request_id!=='string'||!/^[a-zA-Z0-9-]{10,80}$/.test(request_id))
     return res.status(400).json({error:'Enter a valid positive contribution'});

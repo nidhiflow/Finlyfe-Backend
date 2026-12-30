@@ -58,6 +58,6 @@ router.post('/restore', async (req, res) => {
   try { data=prepareBackup(req.body.backup||req.body,req.userId,req.body.legacyMode).data; }
   catch(err) { return res.status(400).json({error:err.message}); }
   try { await restoreBackupData(data, req.userId); res.json({message:'Data restored successfully'}); }
-  catch(err) { console.error('Restore failed:',err.message); res.status(500).json({error:'Restore failed. Existing data was not changed.'}); }
+  catch(err) { if(err.code==='PREMIUM_REQUIRED')return res.status(403).json({code:err.code,error:err.message});console.error('Restore failed:',err.message); res.status(500).json({error:'Restore failed. Existing data was not changed.'}); }
 });
 export default router;

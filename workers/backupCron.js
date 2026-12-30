@@ -47,7 +47,7 @@ export async function runDailyGoogleDriveBackups(){
   if(running||!CLIENT_ID||!CLIENT_SECRET)return;
   running=true;
   try{
-    const {rows}=await query('SELECT id,google_drive_refresh_token FROM users WHERE google_drive_refresh_token IS NOT NULL');
+    const {rows}=await query("SELECT id,google_drive_refresh_token FROM users WHERE google_drive_refresh_token IS NOT NULL AND (is_admin OR (subscription_tier IN ('Pro','Premium') AND (subscription_expires_at IS NULL OR subscription_expires_at>NOW())))");
     for(const user of rows){
       try {await runGoogleDriveBackupForUser(user.id,user.google_drive_refresh_token);console.log('[drive] Daily backup completed');}
       catch(err){console.warn('[drive] Daily backup failed:',err.name);}

@@ -1,9 +1,10 @@
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import { query } from '../db/index.js';
+import { query,pool } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { isLegacyDigitalAccount, validPaymentModes } from '../services/paymentMethods.js';
 
+import {getEntitlement} from '../services/tier.js';
 const router = express.Router();
 
 router.use(authenticateToken);
@@ -89,23 +90,47 @@ router.post('/', async (req, res) => {
   // UUID rather than Date.now(): ids are a global primary key, so two creates in the
   // same millisecond (double tap, two users) would collide.
   const id = uuidv4();
+  const client=await pool.connect();
   try {
-    const result = await query(
+    await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.userId]);
+    const access=await getEntitlement(req.userId,client);const existing=await client.query('SELECT type FROM accounts WHERE user_id=$1',[req.userId]);
+    if(!access?.premium&&existing.rows.filter(a=>!isLegacyDigitalAccount(a.type)).length>=1){await client.query('ROLLBACK');return res.status(403).json({code:'PREMIUM_REQUIRED',error:'Free includes one tracked account. Redeem your launch offer to add more.'});}
+    const result = await client.query(
       `INSERT INTO accounts (id, user_id, name, type, balance, icon, color, bank_name, payment_modes)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
       [id, req.userId, cleanName, type, balance, icon, color, bank_name?.trim()||null, payment_modes??null]
     );
-    res.status(201).json(result.rows[0]);
+    await client.query('COMMIT');res.status(201).json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error('[accounts] create failed for user', req.userId, '-', err.code, err.message);
     // 23503 = foreign key violation: the token is valid but its user row no longer exists.
     if (err.code === '23503') {
       return res.status(401).json({ error: 'Your session is no longer valid. Please log out and log in again.' });
     }
     res.status(500).json({ error: 'Could not save the account. Please try again.' });
-  }
+  }finally{client.release();}
 });
 
+// Explicit legacy history reconciliation. Move only after the owner reviews the preview.
+router.post('/reconcile',async(req,res)=>{
+ const {sourceId,targetId,confirm,expected}=req.body||{};
+ if(typeof sourceId!=='string'||typeof targetId!=='string'||sourceId===targetId)return res.status(400).json({error:'Select two different accounts'});
+ const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.userId]);
+ const {rows}=await client.query('SELECT * FROM accounts WHERE user_id=$1 AND id=ANY($2::text[]) ORDER BY id FOR UPDATE',[req.userId,[sourceId,targetId]]);
+ const src=rows.find(a=>a.id===sourceId),dest=rows.find(a=>a.id===targetId);
+ if(!src||!dest||!isLegacyDigitalAccount(src.type)||isLegacyDigitalAccount(dest.type)){await client.query('ROLLBACK');return res.status(400).json({error:'Select your legacy digital account and its actual bank account'});}
+ const tx=(await client.query('SELECT id,account_id,to_account_id,type,amount FROM transactions WHERE user_id=$1 AND (account_id=$2 OR to_account_id=$2) ORDER BY id FOR UPDATE',[req.userId,sourceId])).rows;
+ const linked=await client.query('SELECT id FROM savings_goals WHERE user_id=$1 AND linked_account=$2',[req.userId,sourceId]);
+ if(linked.rows.length||tx.some(t=>t.type==='transfer'&&[t.account_id,t.to_account_id].includes(targetId))||Number(src.balance)!==0){await client.query('ROLLBACK');return res.status(409).json({error:'This account has a nonzero opening balance, linked goal or direct transfer to the target. Review entries individually to avoid double counting.'});}
+ const closing=tx.reduce((sum,t)=>sum+(t.type==='income'&&t.account_id===sourceId||t.type==='transfer'&&t.to_account_id===sourceId?Number(t.amount):-Number(t.amount)),0);
+ const preview={count:tx.length,closing:Math.round(closing*100)/100,source:src.name,target:dest.name};
+ if(!confirm){await client.query('ROLLBACK');return res.json(preview);}
+ if(!expected||expected.count!==preview.count||expected.closing!==preview.closing){await client.query('ROLLBACK');return res.status(409).json({error:'History changed. Review a new preview.'});}
+ await client.query('UPDATE transactions SET account_id=CASE WHEN account_id=$2 THEN $3 ELSE account_id END,to_account_id=CASE WHEN to_account_id=$2 THEN $3 ELSE to_account_id END WHERE user_id=$1 AND (account_id=$2 OR to_account_id=$2)',[req.userId,sourceId,targetId]);
+ await client.query('COMMIT');res.json({...preview,message:'History moved. Total recorded balance is unchanged.'});
+ }catch(e){await client.query('ROLLBACK');console.error('Reconciliation failed',e.message);res.status(500).json({error:'Could not reconcile accounts'});}finally{client.release();}
+});
 // Update account
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
@@ -117,6 +142,7 @@ router.put('/:id', async (req, res) => {
     for(const key of fields)if(Object.hasOwn(req.body,key))next[key]=req.body[key];
     next.name=typeof next.name==='string'?next.name.trim():'';
     if(!next.name||typeof next.type!=='string'||!next.type.trim())return res.status(400).json({error:'Account name and type are required'});
+    if(isLegacyDigitalAccount(existing.type)&&!isLegacyDigitalAccount(next.type)&&!(await getEntitlement(req.userId))?.premium){const tracked=(await query('SELECT type FROM accounts WHERE user_id=$1',[req.userId])).rows.filter(a=>!isLegacyDigitalAccount(a.type));if(tracked.length)return res.status(403).json({code:'PREMIUM_REQUIRED',error:'Free includes one tracked account. Reconcile legacy history into your existing bank instead.'});}
     if(isLegacyDigitalAccount(next.type)&&next.type!==existing.type)return res.status(400).json({error:'UPI is a payment method, not an account type'});
     if(!validPaymentModes(next.payment_modes)||(next.bank_name!=null&&(typeof next.bank_name!=='string'||next.bank_name.length>120)))return res.status(400).json({error:'Invalid bank or payment methods'});
     next.bank_name=next.bank_name?.trim()||null;

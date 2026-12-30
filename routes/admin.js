@@ -1,270 +1,79 @@
 import express from 'express';
-import { query } from '../db/index.js';
-import { authenticateToken } from '../middleware/auth.js';
-import { v4 as uuidv4 } from 'uuid';
-
-const router = express.Router();
-
-router.use(authenticateToken);
-
-// Middleware to verify if user is admin
-async function requireAdmin(req, res, next) {
-    try {
-        const { rows } = await query('SELECT is_admin FROM users WHERE id = $1', [req.userId]);
-        if (rows.length === 0 || !rows[0].is_admin) {
-            return res.status(403).json({ error: 'Forbidden: Admin access only' });
-        }
-        next();
-    } catch (err) {
-        res.status(500).json({ error: 'Internal server error' });
-    }
-}
-
-// ─── PAGE TRACKING (no admin required — called by every authenticated user) ───
-
-// POST /api/admin/track  — fire-and-forget page visit logging
-router.post('/track', async (req, res) => {
-    try {
-        const { page } = req.body;
-        if (!page || typeof page !== 'string') return res.status(400).json({ error: 'page is required' });
-        const id = uuidv4();
-        await query(
-            'INSERT INTO page_analytics (id, user_id, page, visited_at) VALUES ($1, $2, $3, NOW())',
-            [id, req.userId, page]
-        );
-        res.json({ ok: true });
-    } catch (err) {
-        // Silently fail — analytics shouldn't break the app
-        console.error('Page tracking error:', err);
-        res.json({ ok: false });
-    }
+import {randomUUID,randomInt} from 'node:crypto';
+import {query,pool} from '../db/index.js';
+import {authenticateToken} from '../middleware/auth.js';
+import {sendOTP} from '../services/email.js';
+import {effectiveTier,addMonthsClamped} from '../services/tier.js';
+const router=express.Router();router.use(authenticateToken);
+const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){console.error('Admin/support:',e.message);res.status(500).json({error:'Request failed. Please retry.'});}};
+const audit=(client,admin,target,action,details=null)=>client.query('INSERT INTO admin_audit_log(id,admin_id,target_user_id,action,details) VALUES($1,$2,$3,$4,$5)',[randomUUID(),admin,target,action,details]);
+router.post('/track',wrap(async(req,res)=>{
+  await query("UPDATE users SET last_active_at=NOW() WHERE id=$1 AND (last_active_at IS NULL OR last_active_at<NOW()-INTERVAL '1 minute')",[req.userId]);res.json({ok:true});
+}));
+router.get('/support',wrap(async(req,res)=>res.json((await query('SELECT id,category,message,status,reply,created_at,updated_at FROM support_tickets WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[req.userId])).rows)));
+router.post('/support',wrap(async(req,res)=>{
+  const {category,message}=req.body;
+  if(!['password','login','billing','bug','other'].includes(category)||typeof message!=='string'||message.trim().length<5||message.length>2000)return res.status(400).json({error:'Select a topic and enter 5–2000 characters.'});
+  const {rows}=await query("SELECT COUNT(*) AS n FROM support_tickets WHERE user_id=$1 AND created_at>NOW()-INTERVAL '1 hour'",[req.userId]);
+  if(Number(rows[0].n)>=5)return res.status(429).json({error:'Please wait before opening another ticket.'});
+  res.status(201).json((await query('INSERT INTO support_tickets(id,user_id,category,message) VALUES($1,$2,$3,$4) RETURNING id,category,message,status,created_at',[randomUUID(),req.userId,category,message.trim()])).rows[0]);
+}));
+router.use(async(req,res,next)=>{try{const {rows}=await query('SELECT is_admin FROM users WHERE id=$1',[req.userId]);if(!rows[0]?.is_admin)return res.status(403).json({error:'Admin access only'});res.set('Cache-Control','no-store');next();}catch{res.status(503).json({error:'Could not verify administrator'});}});
+const active="(is_admin OR (subscription_tier IN ('Pro','Premium') AND (subscription_expires_at IS NULL OR subscription_expires_at>NOW())))";
+const captured="status='paid' AND razorpay_payment_id IS NOT NULL";
+const summary=wrap(async(req,res)=>{
+  const [u,p,c,s,l]=await Promise.all([
+    query(`SELECT COUNT(*) AS total,COUNT(*) FILTER(WHERE last_active_at>NOW()-INTERVAL '5 minutes') AS recent,
+      COUNT(*) FILTER(WHERE last_active_at>NOW()-INTERVAL '1 day') AS dau,COUNT(*) FILTER(WHERE last_active_at>NOW()-INTERVAL '7 days') AS wau,
+      COUNT(*) FILTER(WHERE last_active_at>NOW()-INTERVAL '30 days') AS mau,COUNT(*) FILTER(WHERE created_at>NOW()-INTERVAL '30 days') AS signups,
+      COUNT(*) FILTER(WHERE ${active}) AS premium,COUNT(*) FILTER(WHERE ${active} AND subscription_source='promo') AS active_promo,
+      COUNT(*) FILTER(WHERE ${active} AND subscription_source='paid') AS active_paid,
+      COUNT(*) FILTER(WHERE last_login_method='google') AS google,COUNT(*) FILTER(WHERE last_login_method IN ('email_password','email_otp','email_signup')) AS email,
+      COUNT(*) FILTER(WHERE last_login_method IS NULL) AS unknown FROM users`),
+    query(`SELECT COUNT(*) FILTER(WHERE ${captured}) AS paid_orders,COUNT(DISTINCT user_id) FILTER(WHERE ${captured}) AS paid_users,
+      COALESCE(SUM(amount) FILTER(WHERE ${captured}),0) AS gross_paise,
+      COUNT(*) FILTER(WHERE ${captured} AND billing_cycle='monthly') AS monthly,COUNT(*) FILTER(WHERE ${captured} AND billing_cycle='yearly') AS yearly FROM payments`),
+    query("SELECT COUNT(DISTINCT user_id) AS redeemed,COUNT(DISTINCT user_id) FILTER(WHERE expires_at<=NOW()) AS expired FROM coupon_redemptions"),
+    query("SELECT COUNT(*) FILTER(WHERE status IN ('open','in_progress')) AS open FROM support_tickets"),
+    query("SELECT method,COUNT(*) AS count FROM login_events WHERE occurred_at>NOW()-INTERVAL '30 days' GROUP BY method")
+  ]);
+  const numeric=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,Number(v)]));
+  const users=numeric(u.rows[0]);res.json({users:{...users,free:users.total-users.premium},payments:numeric(p.rows[0]),promo:numeric(c.rows[0]),support:numeric(s.rows[0]),loginEvents:l.rows.map(x=>({method:x.method,count:Number(x.count)}))});
 });
-
-// ─── All routes below require admin ──────────────────────────────────────────
-router.use(requireAdmin);
-
-// GET /api/admin/stats — original stats endpoint (kept for compatibility)
-router.get('/stats', async (req, res) => {
-    try {
-        const { rows: totalUsersRow } = await query('SELECT COUNT(*) FROM users');
-        const totalUsers = parseInt(totalUsersRow[0].count);
-
-        const { rows: activeUsersRow } = await query(
-            "SELECT COUNT(DISTINCT user_id) FROM login_devices WHERE last_seen > NOW() - INTERVAL '30 days'"
-        );
-        let activeUsers = parseInt(activeUsersRow[0].count);
-        if (activeUsers === 0) activeUsers = totalUsers;
-
-        const { rows: subRow } = await query(
-            "SELECT COALESCE(subscription_tier, 'Free') as tier, COUNT(*) as count FROM users GROUP BY subscription_tier"
-        );
-        const subscriptions = { Free: 0, Pro: 0, Premium: 0 };
-        subRow.forEach(row => {
-            if (row.tier === 'Free') subscriptions.Free = parseInt(row.count);
-            else if (row.tier === 'Pro') subscriptions.Pro = parseInt(row.count);
-            else if (row.tier === 'Premium') subscriptions.Premium = parseInt(row.count);
-        });
-
-        const { rows: userList } = await query(
-            "SELECT u.id, u.name, u.email, COALESCE(u.subscription_tier, 'Free') as subscription_tier, u.is_admin, u.created_at, MAX(ld.last_seen) as last_seen FROM users u LEFT JOIN login_devices ld ON ld.user_id = u.id GROUP BY u.id, u.name, u.email, u.subscription_tier, u.is_admin, u.created_at ORDER BY u.created_at DESC"
-        );
-
-        res.json({ totalUsers, activeUsers, subscriptions, userList });
-    } catch (err) {
-        console.error('Admin stats error:', err);
-        res.status(500).json({ error: 'Internal server error' });
-    }
-});
-
-// GET /api/admin/analytics — deep analytics for admin dashboard
-router.get('/analytics', async (req, res) => {
-    try {
-        // ── User Counts ────────────────────────────────────────────────────────
-        const { rows: [{ count: totalUsers }] } = await query('SELECT COUNT(*) FROM users');
-        
-        const { rows: [{ count: dauCount }] } = await query(
-            "SELECT COUNT(DISTINCT user_id) FROM login_devices WHERE last_seen > NOW() - INTERVAL '1 day'"
-        );
-        const { rows: [{ count: wauCount }] } = await query(
-            "SELECT COUNT(DISTINCT user_id) FROM login_devices WHERE last_seen > NOW() - INTERVAL '7 days'"
-        );
-        const { rows: [{ count: mauCount }] } = await query(
-            "SELECT COUNT(DISTINCT user_id) FROM login_devices WHERE last_seen > NOW() - INTERVAL '30 days'"
-        );
-
-        // ── User Growth (last 30 days) ─────────────────────────────────────────
-        const { rows: growthRows } = await query(`
-            SELECT 
-                DATE(created_at) as date,
-                COUNT(*) as signups
-            FROM users
-            WHERE created_at > NOW() - INTERVAL '30 days'
-            GROUP BY DATE(created_at)
-            ORDER BY date ASC
-        `);
-
-        // Fill in zeros for missing days
-        const growthMap = {};
-        growthRows.forEach(r => { growthMap[r.date.toISOString().slice(0, 10)] = parseInt(r.signups); });
-        const growth = [];
-        for (let i = 29; i >= 0; i--) {
-            const d = new Date();
-            d.setDate(d.getDate() - i);
-            const key = d.toISOString().slice(0, 10);
-            growth.push({ date: key, signups: growthMap[key] || 0 });
-        }
-
-        // ── Page Analytics ─────────────────────────────────────────────────────
-        // All-time page visits
-        const { rows: pageAllTime } = await query(`
-            SELECT page, COUNT(*) as visits
-            FROM page_analytics
-            GROUP BY page
-            ORDER BY visits DESC
-        `);
-
-        // Last 7 days page visits
-        const { rows: pageWeekly } = await query(`
-            SELECT page, COUNT(*) as visits
-            FROM page_analytics
-            WHERE visited_at > NOW() - INTERVAL '7 days'
-            GROUP BY page
-            ORDER BY visits DESC
-        `);
-
-        // Unique users per page (engagement breadth)
-        const { rows: pageUniqueUsers } = await query(`
-            SELECT page, COUNT(DISTINCT user_id) as unique_users
-            FROM page_analytics
-            GROUP BY page
-            ORDER BY unique_users DESC
-        `);
-
-        // Total page views
-        const { rows: [{ count: totalPageViews }] } = await query('SELECT COUNT(*) FROM page_analytics');
-
-        // ── Feature Turnout ────────────────────────────────────────────────────
-        const { rows: [{ count: usersWithBudget }] } = await query(
-            'SELECT COUNT(DISTINCT user_id) FROM budgets'
-        );
-        const { rows: [{ count: usersWithGoals }] } = await query(
-            'SELECT COUNT(DISTINCT user_id) FROM savings_goals'
-        );
-        const { rows: [{ count: usersWithAI }] } = await query(
-            'SELECT COUNT(DISTINCT user_id) FROM ai_chat_messages'
-        );
-        const { rows: [{ count: usersWithRecurring }] } = await query(
-            "SELECT COUNT(DISTINCT user_id) FROM transactions WHERE is_recurring = true"
-        );
-        const { rows: [{ count: usersWithTransactions }] } = await query(
-            "SELECT COUNT(DISTINCT user_id) FROM transactions WHERE is_recurring = false OR is_recurring IS NULL"
-        );
-        const { rows: [{ count: usersWithAccounts }] } = await query(
-            'SELECT COUNT(DISTINCT user_id) FROM accounts'
-        );
-
-        // ── Financial Overview ─────────────────────────────────────────────────
-        const { rows: [{ count: totalTransactions }] } = await query('SELECT COUNT(*) FROM transactions');
-        const { rows: [{ sum: totalTransactionVolume }] } = await query(
-            "SELECT SUM(amount) FROM transactions WHERE type = 'expense'"
-        );
-        const { rows: [{ avg: avgTransactionsPerUser }] } = await query(`
-            SELECT AVG(tx_count) FROM (
-                SELECT user_id, COUNT(*) as tx_count FROM transactions GROUP BY user_id
-            ) sub
-        `);
-
-        // ── Subscription Breakdown ─────────────────────────────────────────────
-        const { rows: subRows } = await query(
-            "SELECT COALESCE(subscription_tier, 'Free') as tier, COUNT(*) as count FROM users GROUP BY subscription_tier"
-        );
-        const subscriptions = { Free: 0, Pro: 0, Premium: 0 };
-        subRows.forEach(r => {
-            if (r.tier === 'Free') subscriptions.Free = parseInt(r.count);
-            else if (r.tier === 'Pro') subscriptions.Pro = parseInt(r.count);
-            else if (r.tier === 'Premium') subscriptions.Premium = parseInt(r.count);
-        });
-
-        // ── Retention (came back within 7 days of signup) ─────────────────────
-        const { rows: [{ count: retainedUsers }] } = await query(`
-            SELECT COUNT(DISTINCT u.id)
-            FROM users u
-            JOIN login_devices ld ON ld.user_id = u.id
-            WHERE ld.last_seen > u.created_at + INTERVAL '1 day'
-              AND ld.last_seen < u.created_at + INTERVAL '8 days'
-        `);
-        const { rows: [{ count: eligibleForRetention }] } = await query(
-            "SELECT COUNT(*) FROM users WHERE created_at < NOW() - INTERVAL '7 days'"
-        );
-
-        const total = parseInt(totalUsers);
-        const dau = parseInt(dauCount);
-        const wau = parseInt(wauCount);
-        const mau = parseInt(mauCount) || total;
-
-        res.json({
-            overview: {
-                totalUsers: total,
-                dau,
-                wau,
-                mau: mau || total,
-                totalPageViews: parseInt(totalPageViews),
-                totalTransactions: parseInt(totalTransactions),
-                totalTransactionVolume: parseFloat(totalTransactionVolume) || 0,
-                avgTransactionsPerUser: parseFloat(avgTransactionsPerUser) || 0,
-            },
-            growth,
-            pageStats: {
-                allTime: pageAllTime.map(r => ({ page: r.page, visits: parseInt(r.visits) })),
-                weekly: pageWeekly.map(r => ({ page: r.page, visits: parseInt(r.visits) })),
-                uniqueUsers: pageUniqueUsers.map(r => ({ page: r.page, unique_users: parseInt(r.unique_users) })),
-            },
-            featureTurnout: {
-                budgets: { users: parseInt(usersWithBudget), rate: total > 0 ? (parseInt(usersWithBudget) / total) * 100 : 0 },
-                goals: { users: parseInt(usersWithGoals), rate: total > 0 ? (parseInt(usersWithGoals) / total) * 100 : 0 },
-                ai: { users: parseInt(usersWithAI), rate: total > 0 ? (parseInt(usersWithAI) / total) * 100 : 0 },
-                recurring: { users: parseInt(usersWithRecurring), rate: total > 0 ? (parseInt(usersWithRecurring) / total) * 100 : 0 },
-                transactions: { users: parseInt(usersWithTransactions), rate: total > 0 ? (parseInt(usersWithTransactions) / total) * 100 : 0 },
-                accounts: { users: parseInt(usersWithAccounts), rate: total > 0 ? (parseInt(usersWithAccounts) / total) * 100 : 0 },
-            },
-            subscriptions,
-            retention: {
-                retained: parseInt(retainedUsers),
-                eligible: parseInt(eligibleForRetention),
-                rate: parseInt(eligibleForRetention) > 0
-                    ? (parseInt(retainedUsers) / parseInt(eligibleForRetention)) * 100
-                    : 0,
-            },
-        });
-    } catch (err) {
-        console.error('Admin analytics error:', err);
-        res.status(500).json({ error: 'Internal server error' });
-    }
-});
-
-// PUT /api/admin/users/:id/tier — update subscription tier
-router.put('/users/:id/tier', async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { tier } = req.body;
-
-        if (!['Free', 'Pro', 'Premium'].includes(tier)) {
-            return res.status(400).json({ error: 'Invalid subscription tier' });
-        }
-
-        const { rows } = await query(
-            'UPDATE users SET subscription_tier = $1 WHERE id = $2 RETURNING id, name, email, subscription_tier',
-            [tier, id]
-        );
-        if (rows.length === 0) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-
-        res.json({ message: 'User subscription tier updated successfully', user: rows[0] });
-    } catch (err) {
-        console.error('Update user tier error:', err);
-        res.status(500).json({ error: 'Internal server error' });
-    }
-});
-
+router.get('/stats',summary);router.get('/analytics',summary);router.get('/dashboard',summary);
+const page=(req)=>Math.max(0,Math.min(100000,Number.parseInt(req.query.page)||0));
+router.get('/users',wrap(async(req,res)=>{
+  const search=String(req.query.search||'').slice(0,120),offset=page(req)*50;
+  const {rows}=await query(`SELECT id,name,email,email_verified,is_admin,created_at,subscription_tier,subscription_expires_at,subscription_source,
+    last_login_at,last_login_method,last_active_at,(google_id IS NOT NULL) AS google_linked,(password IS NOT NULL) AS password_set,
+    (SELECT MAX(last_seen) FROM login_devices WHERE user_id=users.id) AS legacy_last_seen
+    FROM users WHERE name ILIKE $1 OR email ILIKE $1 ORDER BY created_at DESC,id LIMIT 51 OFFSET $2`,['%'+search+'%',offset]);
+  res.json({items:rows.slice(0,50).map(u=>({...u,effective_tier:effectiveTier(u)})),hasMore:rows.length>50});
+}));
+router.get('/payments',wrap(async(req,res)=>res.json({items:(await query("SELECT p.id,p.plan,p.billing_cycle,p.amount,p.status,p.created_at,p.updated_at,(p.status='paid' AND p.razorpay_payment_id IS NOT NULL) AS verified,u.name,u.email FROM payments p JOIN users u ON u.id=p.user_id ORDER BY p.created_at DESC LIMIT 100")).rows})));
+router.get('/support/all',wrap(async(req,res)=>res.json({items:(await query('SELECT t.*,u.name,u.email FROM support_tickets t JOIN users u ON u.id=t.user_id ORDER BY t.created_at DESC LIMIT 100')).rows})));
+router.get('/audit',wrap(async(req,res)=>res.json({items:(await query('SELECT a.id,a.action,a.details,a.occurred_at,ad.email AS admin_email,u.email AS target_email FROM admin_audit_log a LEFT JOIN users ad ON ad.id=a.admin_id LEFT JOIN users u ON u.id=a.target_user_id ORDER BY a.occurred_at DESC LIMIT 100')).rows})));
+router.patch('/support/:id',wrap(async(req,res)=>{
+ const {status,reply}=req.body;if(!['open','in_progress','resolved'].includes(status)||typeof reply!=='string'||reply.length>2000)return res.status(400).json({error:'Invalid ticket response'});
+ const client=await pool.connect();try{await client.query('BEGIN');const {rows}=await client.query('UPDATE support_tickets SET status=$1,reply=$2,updated_at=NOW() WHERE id=$3 RETURNING id,user_id',[status,reply,req.params.id]);if(!rows[0]){await client.query('ROLLBACK');return res.status(404).json({error:'Ticket not found'});}await audit(client,req.userId,rows[0].user_id,'support_status',status);await client.query('COMMIT');res.json({ok:true});}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+}));
+router.post('/users/:id/reset',wrap(async(req,res)=>{
+  if(req.body.confirm!==true)return res.status(400).json({error:'Confirm that the user requested password assistance.'});
+  const client=await pool.connect();try{await client.query('BEGIN');
+    const {rows}=await client.query('SELECT id,email,email_verified,is_admin FROM users WHERE id=$1 FOR UPDATE',[req.params.id]);const u=rows[0];
+    if(!u||!u.email_verified||u.is_admin){await client.query('ROLLBACK');return res.status(400).json({error:'Only verified non-admin accounts can receive assisted reset.'});}
+    const recent=await client.query("SELECT id FROM otp_codes WHERE email=$1 AND type='reset' AND expires_at>NOW()",[u.email]);
+    if(recent.rows.length){await client.query('ROLLBACK');return res.status(429).json({error:'A reset code is already active; wait five minutes.'});}
+    const code=String(randomInt(100000,1000000));await client.query("INSERT INTO otp_codes(id,email,code,type,expires_at) VALUES($1,$2,$3,'reset',NOW()+INTERVAL '5 minutes')",[randomUUID(),u.email,code]);
+    await sendOTP(u.email,code,'reset');await audit(client,req.userId,u.id,'password_reset_email');await client.query('COMMIT');res.json({message:'Reset code sent directly to the verified email.'});
+  }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+}));
+router.put('/users/:id/tier',wrap(async(req,res)=>{
+ const {tier,reason,months=6}=req.body;
+ if(!['Free','Premium'].includes(tier)||typeof reason!=='string'||reason.trim().length<5||reason.length>200||!Number.isInteger(months)||months<1||months>12)return res.status(400).json({error:'Provide a reason and a 1–12 month grant.'});
+ const client=await pool.connect();try{await client.query('BEGIN');const {rows}=await client.query('SELECT * FROM users WHERE id=$1 FOR UPDATE',[req.params.id]);const u=rows[0];
+ if(!u||u.is_admin||(tier==='Free'&&u.subscription_source!=='admin')||(tier==='Premium'&&effectiveTier(u)!=='Free')){await client.query('ROLLBACK');return res.status(409).json({error:'Cannot overwrite existing paid/promo/admin access.'});}
+ await client.query('UPDATE users SET subscription_tier=$1,subscription_expires_at=$2,subscription_source=$3 WHERE id=$4',[tier,tier==='Premium'?addMonthsClamped(new Date(),months):null,tier==='Premium'?'admin':'free',u.id]);await audit(client,req.userId,u.id,'plan_'+tier.toLowerCase(),reason.trim());await client.query('COMMIT');res.json({ok:true});
+ }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+}));
 export default router;

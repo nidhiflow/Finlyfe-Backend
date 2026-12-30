@@ -1,3 +1,4 @@
+import {requirePremium} from '../services/tier.js';
 import express from 'express';
 import crypto from 'node:crypto';
 import rateLimit from 'express-rate-limit';
@@ -35,7 +36,7 @@ router.get('/google/status',async(req,res)=>{
   try{const {rows}=await query('SELECT google_drive_refresh_token FROM users WHERE id=$1',[req.userId]);res.json({configured,connected:configured&&!!rows[0]?.google_drive_refresh_token});}
   catch(err){res.status(500).json({error:'Unable to load Drive status'});}
 });
-router.post('/google/connect',async(req,res)=>{
+router.post('/google/connect',requirePremium('backup'),async(req,res)=>{
   if(!configured)return res.status(503).json({error:'Google Drive backup is not configured'});
   try{
     const client=oauthClient(),{codeVerifier,codeChallenge}=await client.generateCodeVerifierAsync();
@@ -55,7 +56,7 @@ router.post('/google/disconnect',async(req,res)=>{
     res.json({message:'Google Drive disconnected'});
   }catch{res.status(500).json({error:'Could not disconnect Google Drive'});}
 });
-router.post('/google/run-now',async(req,res)=>{
+router.post('/google/run-now',requirePremium('backup'),async(req,res)=>{
   try{const result=await runGoogleDriveBackupForUser(req.userId);res.json({message:'Backup uploaded to Google Drive',file:result});}
   catch(err){console.warn('[drive] Backup failed:',err.name);res.status(503).json({error:'Backup failed. Connect or reconnect Google Drive and try again.'});}
 });
