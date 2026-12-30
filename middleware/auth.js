@@ -25,7 +25,8 @@ export function authenticateToken(req, res, next) {
       return res.status(403).json({ error: 'Invalid or expired token' });
     }
     req.userId = decoded.id || decoded.userId;
-    req.user = { id: req.userId, ...decoded };
+    req.user = { ...decoded, id: req.userId };
+    res.set('Cache-Control','no-store');
     try{const {rows}=await query('SELECT auth_version FROM users WHERE id=$1',[req.userId]);if(!rows[0]||Number(rows[0].auth_version)!==Number(decoded.ver||0))return res.status(401).json({error:'Session expired. Sign in again.'});next();}
     catch{res.status(503).json({error:'Could not verify session'});}
   });
