@@ -1,3 +1,4 @@
+import passkeyRoutes from './routes/passkeys.js';
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -70,10 +71,10 @@ app.get("/api/health", async (req, res) => {
     dbStatus = "connected";
     dbLatency = `${Date.now() - start}ms`;
   } catch (err) {
-    dbStatus = `error: ${err.message}`;
+    dbStatus = "unavailable";
   }
-  res.json({ 
-    ok: true, 
+  res.status(dbStatus === "connected" ? 200 : 503).json({
+    ok: dbStatus === "connected",
     message: "Finlyfe API is running",
     database: dbStatus,
     database_latency: dbLatency
@@ -82,6 +83,7 @@ app.get("/api/health", async (req, res) => {
 
 // Mount Routes
 app.use("/api/auth", authRoutes);
+app.use("/api/passkeys",passkeyRoutes);
 app.use("/api/transactions", transactionRoutes);
 app.use("/api/accounts", accountRoutes);
 app.use("/api/categories", categoryRoutes);
@@ -107,7 +109,7 @@ async function startServer() {
     } else {
       console.warn("⚠️ DATABASE_URL is not set. Database is not connected.");
     }
-    
+
     app.listen(PORT, () => {
       console.log(`🚀 Finalyfe-Backend running on http://localhost:${PORT}`);
     });

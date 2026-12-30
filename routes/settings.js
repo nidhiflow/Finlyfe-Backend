@@ -1,6 +1,6 @@
 import express from 'express';
 import { query } from '../db/index.js';
-import { buildBackupData, restoreBackupData, validateBackup } from '../services/backupData.js';
+import { buildBackupData, restoreBackupData, prepareBackup } from '../services/backupData.js';
 import { authenticateToken } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -46,10 +46,15 @@ router.get('/backup', async (req, res) => {
   try { res.set('Cache-Control','no-store').json(await buildBackupData(req.userId)); }
   catch(err) { console.error('Backup failed:',err.message); res.status(500).json({error:'Could not create backup'}); }
 });
+router.post('/restore/preview',async(req,res)=>{
+  try{const {summary,warnings}=prepareBackup(req.body.backup||req.body,req.userId,req.body.legacyMode);res.json({summary,warnings});}
+  catch(err){res.status(400).json({error:err.message});}
+});
 router.post('/restore', async (req, res) => {
-  try { validateBackup(req.body,req.userId); }
+  let data;
+  try { data=prepareBackup(req.body.backup||req.body,req.userId,req.body.legacyMode).data; }
   catch(err) { return res.status(400).json({error:err.message}); }
-  try { await restoreBackupData(req.body, req.userId); res.json({message:'Data restored successfully'}); }
+  try { await restoreBackupData(data, req.userId); res.json({message:'Data restored successfully'}); }
   catch(err) { console.error('Restore failed:',err.message); res.status(500).json({error:'Restore failed. Existing data was not changed.'}); }
 });
 export default router;

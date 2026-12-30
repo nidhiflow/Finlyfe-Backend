@@ -2,16 +2,33 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import crypto from 'node:crypto';
+import {encodeCBOR} from '@levischuck/tiny-cbor';
 import { PGlite } from '@electric-sql/pglite';
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'isolated-test-secret-only';
 delete process.env.DATABASE_URL;
+delete process.env.GROQ_API_KEY;delete process.env.GEMINI_API_KEY;
+delete process.env.RAZORPAY_KEY_ID;delete process.env.RAZORPAY_KEY_SECRET;
+process.env.GOOGLE_DRIVE_CLIENT_ID='test-client';process.env.GOOGLE_DRIVE_CLIENT_SECRET='test-secret';
+process.env.WEBAUTHN_ORIGINS='https://nidhiflow.in';process.env.WEBAUTHN_RP_ID='nidhiflow.in';
 const {pool} = await import('../db/index.js');
 const {syncSchema} = await import('../db/schema.js');
 const {default:transactions} = await import('../routes/transactions.js');
 const {default:accounts} = await import('../routes/accounts.js');
 const {default:settings} = await import('../routes/settings.js');
 const {default:stats} = await import('../routes/stats.js');
+const {default:budgets}=await import('../routes/budgets.js');
+const {default:goals}=await import('../routes/savings-goals.js');
+const {default:passkeys}=await import('../routes/passkeys.js');
+const {default:ai}=await import('../routes/ai.js');
+process.env.GROQ_API_KEY='synthetic-test-provider-key';
+const {default:mockAI}=await import('../routes/ai.js?mock-provider');
+delete process.env.GROQ_API_KEY;
+const {default:backup}=await import('../routes/backup.js');
+const {default:payments}=await import('../routes/payments.js');
+const {default:admin}=await import('../routes/admin.js');
+const {markPaymentPaid,verifyCapturedPayment}=await import('../services/paymentIntegrity.js');
 const {processRecurringTransactions} = await import('../workers/recurrenceCron.js');
 test('isolated PostgreSQL: transaction, account, report and recurrence workflows', async (t) => {
   const db = new PGlite();
@@ -25,13 +42,13 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
   await run("INSERT INTO users(id,name,email,password) VALUES ('u','Test','u@example.invalid','x'),('v','Other','v@example.invalid','x')");
   await run("INSERT INTO accounts(id,user_id,name,type,balance) VALUES ('a','u','Primary','bank',0),('b','u','Secondary','bank',0),('v','v','Private','bank',0)");
   const app=express(); app.use(express.json());
-  app.use('/transactions',transactions); app.use('/accounts',accounts); app.use('/stats',stats); app.use('/settings',settings);
+  app.use('/transactions',transactions); app.use('/accounts',accounts); app.use('/stats',stats); app.use('/settings',settings);app.use('/budgets',budgets);app.use('/goals',goals);app.use('/passkeys',passkeys);app.use('/ai',ai);app.use('/mock-ai',mockAI);app.use('/backup',backup);app.use('/payments',payments);app.use('/admin',admin);
   const server=app.listen(0,'127.0.0.1'); await new Promise(resolve=>server.once('listening',resolve));
   t.after(async()=>{ await new Promise(resolve=>server.close(resolve)); await db.close(); await pool.end(); });
   const url='http://127.0.0.1:'+server.address().port;
   const token=jwt.sign({id:'u'},process.env.JWT_SECRET,{expiresIn:'1h'});
-  const call=async(path,method='GET',body,authenticated=true)=>{
-    const response=await fetch(url+path,{method,headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer '+token}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  const call=async(path,method='GET',body,authenticated=true,extraHeaders={})=>{
+    const response=await fetch(url+path,{method,headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer '+token}:{}),...extraHeaders},...(body?{body:JSON.stringify(body)}:{})});
     return {status:response.status,body:await response.json()};
   };
   const date='2026-02-28T18:00:00Z';
@@ -73,7 +90,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
   });
   await t.test('backup preserves opening balance, schedule metadata and blocks malformed restore',async()=>{
     const b=await call('/settings/backup'); assert.equal(b.status,200,JSON.stringify(b.body));
-    assert.equal(b.body.version,'2.0.0'); assert.equal(Number(b.body.accounts.find(x=>x.id==='a').balance),0);
+    assert.equal(b.body.version,'3.0.0'); assert.equal(Number(b.body.accounts.find(x=>x.id==='a').balance),0);
     const count=(await call('/transactions')).body.length;
     assert.equal((await call('/settings/restore','POST',{version:'2.0.0',owner_id:'u'})).status,400);
     assert.equal((await call('/transactions')).body.length,count);
@@ -84,6 +101,148 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.deepEqual(balanceAfter.map(x=>x.balance),balanceBefore.map(x=>x.balance));
     assert.equal((await call('/transactions')).body.length,count);
     assert.equal((await call('/transactions/recurring')).body[0].repeat_frequency,'monthly');
+  });
+
+  await t.test('budgets enforce one limit per category and month, reconcile expense',async()=>{
+    const body={category_id:'food',month:'2026-02',amount:1000};
+    assert.equal((await call('/budgets','POST',body)).status,200);
+    assert.equal((await call('/budgets','POST',{...body,amount:800})).status,200);
+    const result=await call('/budgets?month=2026-02'); assert.equal(result.status,200,JSON.stringify(result.body));
+    assert.equal(result.body.categories.length,1);assert.equal(Number(result.body.categories[0].amount),800);assert.equal(result.body.categories[0].spent,200);
+    assert.equal((await call('/budgets','POST',{...body,amount:-1})).status,400);
+    assert.equal((await call('/budgets','POST',{...body,category_id:'i-salary'})).status,400);
+    assert.equal((await call('/budgets?month=2026-13')).status,400);
+    assert.equal((await call('/budgets/other','DELETE')).status,404);
+  });
+  await t.test('goal progress uses real accounts, records history once, survives restore',async()=>{
+    const create=await call('/goals','POST',{name:'Emergency fund',target_amount:1000,current_amount:100,tracking_mode:'Manual',linked_account:'a',type:'one-time',status:'active'});
+    assert.equal(create.status,201,JSON.stringify(create.body));const id=create.body.id;
+    const record={amount:50,account_id:'a',note:'Test contribution',request_id:'contribution-test-1'};
+    assert.equal((await call('/goals/'+id+'/record','POST',{...record,account_id:'v'})).status,400);
+    assert.equal((await call('/goals/'+id+'/record','POST',record)).status,200);
+    assert.equal((await call('/goals/'+id+'/record','POST',record)).status,200);
+    let list=await call('/goals');let g=list.body.find(x=>x.id===id);
+    assert.equal(g.current_amount,150);assert.equal(g.contributions.length,1);assert.equal(g.contributions[0].fromAccount,'Primary');
+    const auto=await call('/goals','POST',{name:'Linked goal',target_amount:1000,tracking_mode:'Auto',linked_account:'b',type:'one-time'});
+    assert.equal(auto.status,201,JSON.stringify(auto.body));
+    list=await call('/goals');assert.equal(list.body.find(x=>x.id===auto.body.id).current_amount,300);
+    assert.equal((await call('/goals','POST',{name:'Duplicate',target_amount:1000,tracking_mode:'Auto',linked_account:'b'})).status,400);
+    assert.equal((await call('/goals/'+id,'PUT',{status:'paused'})).status,200);
+    assert.equal((await call('/goals/'+id+'/record','POST',{...record,request_id:'contribution-test-2'})).status,409);
+    const b=await call('/settings/backup');assert.equal(b.status,200);assert.equal(b.body.goal_contributions.length,1);
+    const preview=await call('/settings/restore/preview','POST',b.body);assert.equal(preview.status,200,JSON.stringify(preview.body));
+    const restored=await call('/settings/restore','POST',b.body);assert.equal(restored.status,200,JSON.stringify(restored.body));
+    g=(await call('/goals')).body.find(x=>x.id===id);assert.equal(g.current_amount,150);assert.equal(g.contributions.length,1);
+  });
+  await t.test('legacy backup compatibility requires ownership and explicit balance mode',async()=>{
+    const {body:current}=await call('/settings/backup');
+    const old={...current,version:'2.0.0'};delete old.goal_contributions;
+    const preview=await call('/settings/restore/preview','POST',old);
+    assert.equal(preview.status,200);assert.ok(preview.body.warnings.length);
+    const legacy={...old,version:'1.0.0'};delete legacy.owner_id;
+    assert.equal((await call('/settings/restore/preview','POST',legacy)).status,400);
+    assert.equal((await call('/settings/restore/preview','POST',{backup:legacy,legacyMode:'opening'})).status,200);
+    assert.equal((await call('/settings/restore/preview','POST',{backup:{...legacy,accounts:[{...legacy.accounts[0],user_id:'v'},...legacy.accounts.slice(1)]},legacyMode:'opening'})).status,400);
+    // Manual legacy export had computed balances, not opening balances.
+    const delta=new Map();const add=(id,v)=>delta.set(id,(delta.get(id)||0)+v);
+    for(const t of legacy.transactions){const a=Number(t.amount);if(t.type==='income')add(t.account_id,a);else if(t.type==='expense')add(t.account_id,-a);else if(t.type==='transfer'){add(t.account_id,-a);add(t.to_account_id,a);}}
+    const computed={...legacy,accounts:legacy.accounts.map(a=>({...a,balance:Number(a.balance)+(delta.get(a.id)||0)}))};
+    const r=await call('/settings/restore/preview','POST',{backup:computed,legacyMode:'computed'});
+    assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(r.body.summary.openingBalanceTotal,current.accounts.reduce((sum,a)=>sum+Number(a.balance),0));
+  });
+  await t.test('split receipt batch is atomic, validates ownership and cannot double post',async()=>{
+    const entries=[{...base,amount:150,note:'receipt line A'},{...base,amount:200,note:'receipt line B'}];
+    const request_id='receipt-batch-test-1';
+    const count=(await call('/transactions')).body.length;
+    assert.equal((await call('/transactions/batch','POST',{request_id,entries:[entries[0],{...entries[1],account_id:'v'}]})).status,400);
+    assert.equal((await call('/transactions')).body.length,count);
+    const result=await call('/transactions/batch','POST',{request_id,entries});assert.equal(result.status,201,JSON.stringify(result.body));
+    assert.equal((await call('/transactions/batch','POST',{request_id,entries})).body.duplicate,true);
+    assert.equal((await call('/transactions/batch','POST',{request_id,entries:[entries[0],{...entries[1],amount:500}]})).status,409);
+    assert.equal((await call('/transactions')).body.length,count+2);
+  });
+  await t.test('AI endpoint fails closed without keys and calculates real prior spending',async()=>{
+    assert.equal((await call('/ai/scan-receipt','POST',{image:'data:image/png;base64,YQ=='})).status,503);
+    assert.equal((await call('/ai/chat','POST',{message:'What is my balance?'})).status,503);
+    const result=await call('/ai/budget-suggestions?month=2026-03');assert.equal(result.status,200,JSON.stringify(result.body));
+    assert.equal(result.body.source,'calculated');assert.equal(result.body.suggestions.find(s=>s.categoryId==='food').suggestedAmount,210);
+  });
+  await t.test('mocked AI provider returns reviewed receipt drafts and rejects fabricated totals',async()=>{
+    const realFetch=globalThis.fetch;
+    const data={currency:'INR',amount:300,date:'2026-12-30',entries:[{amount:100,category_suggestion:'Food'},{amount:200,category_suggestion:'Groceries'}]};
+    let response=data;let status=200;let count=0;
+    globalThis.fetch=async(input,options)=>{
+      if(String(input).startsWith('https://api.groq.com/')){count++;return new Response(JSON.stringify({choices:[{message:{content:typeof response==='string'?response:JSON.stringify(response)}}]}),{status,headers:{'Content-Type':'application/json'}});}
+      return realFetch(input,options);
+    };
+    try{
+      const receipt={image:'data:image/png;base64,YQ=='};
+      assert.equal((await call('/mock-ai/scan-receipt','POST',receipt)).status,200);
+      response={...data,amount:301};assert.equal((await call('/mock-ai/scan-receipt','POST',receipt)).status,422);
+      response={...data,currency:'USD'};assert.equal((await call('/mock-ai/scan-receipt','POST',receipt)).status,422);
+      const before=count;assert.equal((await call('/mock-ai/scan-receipt','POST',{image:'data:text/html;base64,YQ=='})).status,400);assert.equal(count,before);
+      response='Review this draft.\n```json\n'+JSON.stringify({action:'add_transaction',prefill:{type:'expense',account_id:'a',category_id:'food',date:'2026-12-30',amount:30,note:'Coffee'}})+'\n```';
+      const draft=await call('/mock-ai/chat','POST',{message:'Coffee 30'});assert.equal(draft.status,200,JSON.stringify(draft.body));assert.equal(draft.body.addTransactionPrefill.amount,30);
+      const history=await call('/mock-ai/chat-history');assert.equal(history.status,200);
+      assert.equal((await call('/mock-ai/clear-chat','POST',{})).status,200);
+      status=401;const unavailable=await call('/mock-ai/chat','POST',{message:'Test error'});assert.equal(unavailable.status,502);
+    }finally{globalThis.fetch=realFetch;}
+  });
+  await t.test('payments remain disabled without configured provider',async()=>{
+    assert.equal((await call('/payments/status')).body.enabled,false);
+    assert.equal((await call('/payments/create-order','POST',{plan:'Premium',billingCycle:'monthly'})).status,503);
+  });
+  await t.test('secure device unlock verifies signed WebAuthn responses and rejects replay',async()=>{
+    const headers={Origin:'https://nidhiflow.in'};
+    const request=(path,body={},h=headers)=>call('/passkeys/'+path,'POST',body,true,h);
+    assert.equal((await request('register/options',{}, {Origin:'https://evil.invalid'})).status,403);
+    const options=await request('register/options');assert.equal(options.status,200,JSON.stringify(options.body));
+    const {privateKey,publicKey}=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});const jwk=publicKey.export({format:'jwk'});
+    const pub=encodeCBOR(new Map([[1,2],[3,-7],[-1,1],[-2,Buffer.from(jwk.x,'base64url')],[-3,Buffer.from(jwk.y,'base64url')]]));
+    const credential=crypto.randomBytes(32),id=credential.toString('base64url'),rp=crypto.createHash('sha256').update('nidhiflow.in').digest();
+    const len=Buffer.alloc(2);len.writeUInt16BE(credential.length);
+    const authData=Buffer.concat([rp,Buffer.from([0x45]),Buffer.alloc(4),Buffer.alloc(16),len,credential,pub]);
+    const clientData=(type,challenge)=>Buffer.from(JSON.stringify({type,challenge,origin:headers.Origin,crossOrigin:false}));
+    const att=encodeCBOR(new Map([['fmt','none'],['authData',authData],['attStmt',new Map()]]));
+    const registration={requestId:options.body.requestId,response:{id,rawId:id,type:'public-key',response:{clientDataJSON:clientData('webauthn.create',options.body.options.challenge).toString('base64url'),attestationObject:Buffer.from(att).toString('base64url'),transports:['internal']},clientExtensionResults:{}}};
+    const registered=await request('register/verify',registration);assert.equal(registered.status,200,JSON.stringify(registered.body));
+    assert.equal((await request('register/verify',registration)).status,400);
+    const other=jwt.sign({id:'v'},process.env.JWT_SECRET,{expiresIn:'1h'});
+    assert.equal((await request('authenticate/options',{credentialId:id},{...headers,Authorization:'Bearer '+other})).status,404);
+    const auth=await request('authenticate/options',{credentialId:id});assert.equal(auth.status,200,JSON.stringify(auth.body));
+    const cd=clientData('webauthn.get',auth.body.options.challenge);
+    const ad=Buffer.concat([rp,Buffer.from([0x05,0,0,0,1])]);
+    const sig=crypto.sign('sha256',Buffer.concat([ad,crypto.createHash('sha256').update(cd).digest()]),privateKey);
+    const assertion={requestId:auth.body.requestId,response:{id,rawId:id,type:'public-key',response:{clientDataJSON:cd.toString('base64url'),authenticatorData:ad.toString('base64url'),signature:sig.toString('base64url')},clientExtensionResults:{}}};
+    assert.equal((await request('authenticate/verify',assertion)).status,200);
+    assert.equal((await request('authenticate/verify',assertion)).status,400);
+  });
+  await t.test('Google OAuth requires authorization, uses PKCE, rejects old connect and state replay',async()=>{
+    assert.equal((await call('/backup/google/connect')).status,405);
+    assert.equal((await call('/backup/google/connect','POST',{},false)).status,401);
+    const connect=await call('/backup/google/connect','POST',{});assert.equal(connect.status,200,JSON.stringify(connect.body));
+    const redirect=new URL(connect.body.url);assert.equal(redirect.hostname,'accounts.google.com');assert.equal(redirect.searchParams.get('code_challenge_method'),'S256');
+    const state=redirect.searchParams.get('state');assert.ok(state);
+    const row=await run('SELECT user_id,verifier FROM drive_oauth_states WHERE state=$1',[state]);assert.equal(row.rows[0].user_id,'u');assert.ok(row.rows[0].verifier.length>=43);
+    const r=await fetch(url+'/backup/google/callback?error=access_denied&state='+state,{redirect:'manual'});assert.equal(r.status,302);
+    assert.equal((await run('SELECT * FROM drive_oauth_states WHERE state=$1',[state])).rows.length,0);
+  });
+  await t.test('admin-only routes reject normal sessions and allow authorized isolated account',async()=>{
+    assert.equal((await call('/admin/stats')).status,403);
+    assert.equal((await call('/admin/analytics')).status,403);
+    await run("UPDATE users SET is_admin=true WHERE id='u'");
+    try{assert.equal((await call('/admin/stats')).status,200);assert.equal((await call('/admin/analytics')).status,200);}
+    finally{await run("UPDATE users SET is_admin=false WHERE id='u'");}
+  });
+  await t.test('captured payments grant subscriptions once and reject inconsistent captures',async()=>{
+    await run("INSERT INTO payments(id,order_id,user_id,plan,billing_cycle,amount) VALUES('pay','order-1','u','Premium','monthly',9900)");
+    const row=(await run("SELECT * FROM payments WHERE id='pay'")).rows[0];
+    const captured={id:'capture-1',status:'captured',currency:'INR',amount:9900,order_id:'order-1'};
+    for(const invalid of [{...captured,amount:1},{...captured,currency:'USD'},{...captured,status:'authorized'},{...captured,order_id:'wrong'}])assert.throws(()=>verifyCapturedPayment(row,invalid));
+    assert.equal(verifyCapturedPayment(row,captured),'capture-1');
+    await markPaymentPaid(row,'capture-1');const first=(await run("SELECT subscription_tier,subscription_expires_at FROM users WHERE id='u'")).rows[0];assert.equal(first.subscription_tier,'Premium');
+    await markPaymentPaid(row,'capture-1');assert.deepEqual((await run("SELECT subscription_tier,subscription_expires_at FROM users WHERE id='u'")).rows[0],first);
+    await assert.rejects(()=>markPaymentPaid(row,'capture-2'));
   });
 
 });

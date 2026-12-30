@@ -1,9 +1,9 @@
 import express from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { computeNextDue, isOccurrenceAllowed, normalizeEndType, nextAfterPause, validateSchedule } from '../services/recurrence.js';
 import { validateTransaction } from '../services/transactionValidation.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
-import { query, isSavings } from '../db/index.js';
+import { query, pool, isSavings } from '../db/index.js';
 import { uploadImage, deleteImage } from '../services/cloudinary.js';
 import { authenticateToken } from '../middleware/auth.js';
 
@@ -202,6 +202,35 @@ async function validateReferences(t, userId) {
     if (!sub.rowCount) throw new Error('Invalid subcategory');
   }
 }
+// Receipt breakdown: validate every line before writing, then post atomically.
+// Stable IDs make a retry of the exact same reviewed receipt harmless.
+router.post('/batch',async(req,res)=>{
+  const {request_id,entries}=req.body;
+  if(typeof request_id!=='string'||!/^[a-zA-Z0-9-]{10,80}$/.test(request_id)||!Array.isArray(entries)||entries.length<2||entries.length>30)
+    return res.status(400).json({error:'Invalid receipt batch'});
+  let records;
+  try{
+    records=await Promise.all(entries.map(async e=>{if(!e||e.is_recurring||e.type==='transfer'||e.photo)throw Error('Only reviewed income or expense receipt lines are supported');const t=buildTransaction({...e,is_recurring:false});await validateReferences(t,req.userId);return t;}));
+  }catch(err){return res.status(400).json({error:err.message});}
+  const base=createHash('sha256').update(req.userId+':'+request_id).digest('hex');
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.userId]);
+    const prior=await client.query('SELECT * FROM transactions WHERE user_id=$1 AND id LIKE $2',[req.userId,base+':%']);
+    if(prior.rows.length){
+      if(prior.rows.length!==records.length||records.some((t,i)=>{const row=prior.rows.find(r=>r.id===base+':'+i);return !row||['type','amount','category_id','subcategory_id','account_id','date','note'].some(k=>k==='amount'?Number(row[k])!==Number(t[k]):String(row[k]??'')!==String(t[k]??''))})){
+        await client.query('ROLLBACK');return res.status(409).json({error:'This receipt was already saved or changed. Review the ledger before retrying.'});
+      }
+      await client.query('COMMIT');return res.json({count:prior.rows.length,duplicate:true});
+    }
+    for(let i=0;i<records.length;i++){
+      const keys=['id','user_id',...fields],values=[base+':'+i,req.userId,...fields.map(k=>records[i][k]??null)];
+      await client.query(`INSERT INTO transactions (${keys.join(',')}) VALUES (${keys.map((_,j)=>'$'+(j+1)).join(',')})`,values);
+    }
+    await client.query('COMMIT');res.status(201).json({count:records.length});
+  }catch(err){await client.query('ROLLBACK');console.error('Receipt batch:',err.message);res.status(500).json({error:'Could not save receipt entries'});}finally{client.release();}
+});
+
 router.post('/', async (req, res) => {
   let t;
   try { t = buildTransaction(req.body); await validateReferences(t, req.userId); }

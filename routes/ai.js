@@ -4,6 +4,10 @@ import rateLimit from 'express-rate-limit';
 import { query, getCategoryMetadata } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import XLSX from 'xlsx';
+import { getCategoryCatalog } from '../services/categoryCatalog.js';
+import { getAccountsWithBalances } from './accounts.js';
+import { normalizeReceipt, validatePrefill, validDateKey } from '../services/aiValidation.js';
+const providerFetch=(url,options)=>fetch(url,{...options,signal:AbortSignal.timeout(20000)});
 const pool = { query };
 
 const router = express.Router();
@@ -34,7 +38,7 @@ const GROQ_API_KEY = (process.env.GROQ_API_KEY || '').trim().replace(/^["']|["']
 const GROQ_TEXT_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 // gpt-oss models spend max_tokens on hidden reasoning first; keep that small so replies aren't cut off.
 const GROQ_REASONING = GROQ_TEXT_MODEL.includes('gpt-oss') ? { reasoning_effort: 'low' } : {};
-console.log(`[ai] GROQ_API_KEY ${GROQ_API_KEY ? `loaded (${GROQ_API_KEY.length} chars, starts "${GROQ_API_KEY.slice(0, 4)}")` : 'NOT set'}`);
+console.log('[ai] Groq configuration:',GROQ_API_KEY?'configured':'not configured');
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
@@ -43,7 +47,7 @@ const CURRENCY_SYMBOLS = { INR: '₹', USD: '$', EUR: '€', GBP: '£' };
 async function getUserCurrency(userId) {
     try {
         const { rows } = await pool.query("SELECT value FROM settings WHERE user_id = $1 AND key = 'currency'", [userId]);
-        const code = (rows[0]?.value || 'INR').toUpperCase();
+        const code = 'INR';
         const symbol = CURRENCY_SYMBOLS[code] || code;
         const name = code === 'INR' ? 'Indian Rupee' : code === 'USD' ? 'US Dollar' : code === 'EUR' ? 'Euro' : code === 'GBP' ? 'British Pound' : code;
         return { code, symbol, name };
@@ -55,16 +59,7 @@ async function getUserCurrency(userId) {
 // GET /api/ai/insights — AI coach style spending insights
 router.get('/insights', authenticateToken, aiLimiter, async (req, res) => {
     try {
-        if (!GROQ_API_KEY) {
-            return res.json({
-                periodText: 'Demo Insights Mode',
-                cards: [
-                    { type: 'warning', title: 'High Spending Alert', description: 'Your spending in Food & Dining is up 15% this month.' },
-                    { type: 'success', title: 'Great Savings', description: 'You saved ₹5,000 more than last month. Keep it up!' },
-                    { type: 'info', title: 'Upcoming Bills', description: 'You have 2 bills due in the next 5 days.' }
-                ]
-            });
-        }
+        if (!GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
         const today = new Date();
         const endDate = today.toISOString().split('T')[0];
@@ -78,7 +73,7 @@ router.get('/insights', authenticateToken, aiLimiter, async (req, res) => {
              FROM transactions
              WHERE user_id = $1 AND date >= $2 AND date <= $3
              GROUP BY type`,
-            [req.userId, startDate, endDate]
+            [req.userId, startDate, endDate+'T23:59:59.999Z']
         );
 
         // Monthly trend over the same window
@@ -90,7 +85,7 @@ router.get('/insights', authenticateToken, aiLimiter, async (req, res) => {
              WHERE user_id = $1 AND date >= $2 AND date <= $3
              GROUP BY period, type
              ORDER BY period`,
-            [req.userId, startDate, endDate]
+            [req.userId, startDate, endDate+'T23:59:59.999Z']
         );
 
         // Top categories by expense amount
@@ -108,7 +103,7 @@ router.get('/insights', authenticateToken, aiLimiter, async (req, res) => {
                AND t.type = 'expense'
              GROUP BY t.category_id, c.name, c.icon, c.color, c.type
              ORDER BY total DESC`,
-            [req.userId, startDate, endDate]
+            [req.userId, startDate, endDate+'T23:59:59.999Z']
         );
 
         const mappedCats = {};
@@ -166,7 +161,7 @@ Please write 2–3 key insights and 1–2 simple recommended next actions.`;
             max_tokens: 800
         };
 
-        const groqResponse = await fetch(GROQ_URL, {
+        const groqResponse = await providerFetch(GROQ_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -177,11 +172,11 @@ Please write 2–3 key insights and 1–2 simple recommended next actions.`;
 
         if (!groqResponse.ok) {
             const errText = await groqResponse.text();
-            console.error('Groq insights error:', groqResponse.status, errText);
+            console.error('Groq insights error:', groqResponse.status);
             let errorMsg = 'AI service error. Please try again.';
             try {
                 const errData = JSON.parse(errText);
-                if (errData?.error?.message) errorMsg = errData.error.message;
+                // Do not expose upstream details or secrets.
             } catch { }
             if (groqResponse.status === 401) errorMsg = aiUnavailable();
             if (groqResponse.status === 429) errorMsg = 'AI rate limit reached. Please try again later.';
@@ -201,11 +196,7 @@ Please write 2–3 key insights and 1–2 simple recommended next actions.`;
 // GET /api/ai/chart-summary — AI summary for the current chart date range
 router.get('/chart-summary', authenticateToken, aiLimiter, async (req, res) => {
     try {
-        if (!GROQ_API_KEY) {
-            return res.json({
-                summary: "**📌 Snapshot**\n- This is a mock AI summary since no API key is configured.\n- Spending trend is stable.\n\n**✅ Next step**\n- Keep tracking your daily expenses to maintain your budget."
-            });
-        }
+        if (!GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
         const { startDate, endDate } = req.query;
         const now = new Date();
@@ -217,7 +208,7 @@ router.get('/chart-summary', authenticateToken, aiLimiter, async (req, res) => {
              FROM transactions
              WHERE user_id = $1 AND date >= $2 AND date <= $3
              GROUP BY type`,
-            [req.userId, start, end]
+            [req.userId, start, /^\d{4}-\d{2}-\d{2}$/.test(end)?end+'T23:59:59.999Z':end]
         );
 
         const { rows: monthRows } = await pool.query(
@@ -226,7 +217,7 @@ router.get('/chart-summary', authenticateToken, aiLimiter, async (req, res) => {
              WHERE user_id = $1 AND date >= $2 AND date <= $3
              GROUP BY period, type
              ORDER BY period`,
-            [req.userId, start, end]
+            [req.userId, start, /^\d{4}-\d{2}-\d{2}$/.test(end)?end+'T23:59:59.999Z':end]
         );
 
         const { rows: categoryRows } = await pool.query(
@@ -240,7 +231,7 @@ router.get('/chart-summary', authenticateToken, aiLimiter, async (req, res) => {
              WHERE t.user_id = $1 AND t.date >= $2 AND t.date <= $3 AND t.type = 'expense'
              GROUP BY t.category_id, c.name, c.icon, c.color
              ORDER BY total DESC`,
-            [req.userId, start, end]
+            [req.userId, start, /^\d{4}-\d{2}-\d{2}$/.test(end)?end+'T23:59:59.999Z':end]
         );
 
         const mappedCats = {};
@@ -296,7 +287,7 @@ Rules:
             max_tokens: 600
         };
 
-        const groqResponse = await fetch(GROQ_URL, {
+        const groqResponse = await providerFetch(GROQ_URL, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -311,7 +302,7 @@ Rules:
             let errorMsg = 'AI service error. Please try again.';
             try {
                 const errData = JSON.parse(errText);
-                if (errData?.error?.message) errorMsg = errData.error.message;
+                // Do not expose upstream details or secrets.
             } catch { }
             if (groqResponse.status === 401) errorMsg = aiUnavailable();
             if (groqResponse.status === 429) errorMsg = 'AI rate limit reached. Please try again later.';
@@ -331,59 +322,17 @@ Rules:
 // GET /api/ai/budget-suggestions — AI-suggested budget amounts from recent spending
 router.get('/budget-suggestions', authenticateToken, aiLimiter, async (req, res) => {
     try {
-        if (!GROQ_API_KEY) {
-            return res.json({
-                suggestions: [
-                    { category: 'Food & Dining', suggestedAmount: 12000, reason: 'Based on your average monthly spend of ₹10,500 over the last 3 months, with a small buffer.' },
-                    { category: 'Transport', suggestedAmount: 5000, reason: 'Your commute expenses are consistent at ₹4,800/month.' },
-                    { category: 'Entertainment', suggestedAmount: 3000, reason: 'Suggested limit to help increase your overall savings rate.' }
-                ]
-            });
-        }
 
-        const monthParam = req.query.month;
-        const now = new Date();
-        const endDate = monthParam
-            ? new Date(monthParam + '-01')
-            : new Date(now.getFullYear(), now.getMonth(), 1);
-        const startDate = new Date(endDate);
-        startDate.setMonth(startDate.getMonth() - 3);
-        const start = startDate.toISOString().split('T')[0];
-        const end = new Date(endDate.getFullYear(), endDate.getMonth() + 1, 0).toISOString().split('T')[0];
-
-        const { rows } = await pool.query(
-            `SELECT parent.id AS category_id,
-                    parent.name AS category_name,
-                    COALESCE(SUM(t.amount), 0) AS total_spent
-             FROM categories parent
-             LEFT JOIN categories child
-               ON child.user_id = parent.user_id
-              AND child.type = 'expense'
-              AND (child.id = parent.id OR child.parent_id = parent.id)
-             LEFT JOIN transactions t
-               ON t.category_id = child.id
-              AND t.user_id = $1
-              AND t.type = 'expense'
-              AND t.date >= $2
-              AND t.date <= $3
-             WHERE parent.user_id = $1
-               AND parent.type = 'expense'
-               AND parent.parent_id IS NULL
-             GROUP BY parent.id, parent.name
-             ORDER BY total_spent DESC`,
-            [req.userId, start, end]
-        );
-
-        const spending = rows.map(r => ({
-            categoryId: r.category_id,
-            categoryName: r.category_name,
-            totalSpent: Number(r.total_spent),
-        }));
-
-        if (spending.length === 0) {
-            return res.json({ suggestions: [] });
-        }
-
+        const monthParam=req.query.month || new Date().toISOString().slice(0,7);
+        if(typeof monthParam!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam))return res.status(400).json({error:'Invalid month'});
+        const endDate=new Date(monthParam+'-01T00:00:00Z');
+        const startDate=new Date(Date.UTC(endDate.getUTCFullYear(),endDate.getUTCMonth()-3,1));
+        const {rows}=await pool.query("SELECT category_id,SUM(amount) AS total FROM transactions WHERE user_id=$1 AND type IN ('expense','savings') AND date >= $2 AND date < $3 GROUP BY category_id",[req.userId,startDate.toISOString(),endDate.toISOString()]);
+        const catalog=await getCategoryCatalog(req.userId);
+        const spending=rows.map(r=>({categoryId:r.category_id,categoryName:catalog.find(c=>c.id===r.category_id)?.name||r.category_id,totalSpent:Number(r.total)})).filter(r=>r.categoryId&&r.totalSpent>0);
+        if(!spending.length)return res.json({suggestions:[]});
+        const calculated=()=>spending.map(r=>({categoryId:r.categoryId,categoryName:r.categoryName,suggestedAmount:Math.ceil(r.totalSpent/3*1.1/10)*10,reason:'Average of the previous three months plus 10% buffer'}));
+        if(!GROQ_API_KEY)return res.json({suggestions:calculated(),source:'calculated'});
         const { symbol: currencySymbol, name: currencyName } = await getUserCurrency(req.userId);
         const systemPrompt = `You are Finly AI, a budget assistant. The user's currency is ${currencyName} (symbol ${currencySymbol}). Always express amounts in this currency.
 You receive an array of expense categories with their total spending over the last few months.
@@ -409,7 +358,7 @@ Be practical: suggest slightly above average spending to allow flexibility. Roun
         let lastError = '';
 
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-            const groqResponse = await fetch(GROQ_URL, {
+            const groqResponse = await providerFetch(GROQ_URL, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -420,11 +369,11 @@ Be practical: suggest slightly above average spending to allow flexibility. Roun
 
             if (!groqResponse.ok) {
                 const errText = await groqResponse.text();
-                console.error('Groq budget-suggestions error:', groqResponse.status, errText);
+                console.error('Groq budget-suggestions error:', groqResponse.status);
                 lastError = 'AI service error. Please try again.';
                 try {
                     const errData = JSON.parse(errText);
-                    if (errData?.error?.message) lastError = errData.error.message;
+                    // Keep provider errors generic.
                 } catch { }
                 if (groqResponse.status === 401) lastError = aiUnavailable();
                 if (groqResponse.status === 429) {
@@ -435,7 +384,7 @@ Be practical: suggest slightly above average spending to allow flexibility. Roun
                     }
                 }
                 if (attempt === MAX_ATTEMPTS - 1) {
-                    return res.status(502).json({ error: lastError });
+                    return res.json({suggestions:calculated(),source:'calculated'});
                 }
                 continue;
             }
@@ -456,9 +405,11 @@ Be practical: suggest slightly above average spending to allow flexibility. Roun
         }
 
         if (!Array.isArray(suggestions) || suggestions.length === 0) {
-            return res.status(502).json({ error: lastError || 'AI could not generate budget suggestions. Please try again.' });
+            return res.json({suggestions:calculated(),source:'calculated'});
         }
-        res.json({ suggestions });
+        const allowed=new Map(spending.map(r=>[r.categoryId,r]));
+        suggestions=suggestions.filter(s=>s&&allowed.has(s.categoryId)&&Number.isFinite(Number(s.suggestedAmount))&&Number(s.suggestedAmount)>0&&Number(s.suggestedAmount)<=1e12).map(s=>({categoryId:s.categoryId,categoryName:allowed.get(s.categoryId).categoryName,suggestedAmount:Math.round(Number(s.suggestedAmount)*100)/100,reason:String(s.reason||"Based on spending").slice(0,300)}));
+        res.json({ suggestions:suggestions.length?suggestions:calculated(),source:suggestions.length?"ai":"calculated" });
     } catch (err) {
         console.error('AI budget-suggestions error:', err);
         res.status(500).json({ error: 'Failed to generate budget suggestions. Please try again.' });
@@ -468,25 +419,16 @@ Be practical: suggest slightly above average spending to allow flexibility. Roun
 // POST /api/ai/scan-receipt — Scan a receipt image and extract transaction details
 router.post('/scan-receipt', authenticateToken, aiLimiter, async (req, res) => {
     try {
-        if (!GEMINI_API_KEY && !GROQ_API_KEY) {
-            // Mock receipt scan for demo
-            return res.json({
-                amount: 1450,
-                note: "Demo Supermarket",
-                date: new Date().toISOString().split('T')[0],
-                category_suggestion: "Home Provisions",
-                type: "expense"
-            });
-        }
+        if (!GEMINI_API_KEY && !GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
         const { image } = req.body; // base64 image data or document data
-        if (!image) {
-            return res.status(400).json({ error: 'No image or document provided' });
+        if (typeof image!=="string" || !image || image.length>14_000_000) {
+            return res.status(400).json({ error: 'Upload a supported image or document (maximum 10 MB)' });
         }
 
         // Validate / normalize input file format
         const allowedMimePrefixes = [
-            'data:image/',
+            'data:image/jpeg', 'data:image/png', 'data:image/webp',
             'data:application/pdf',
             'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'data:application/vnd.ms-excel',
@@ -519,17 +461,19 @@ router.post('/scan-receipt', authenticateToken, aiLimiter, async (req, res) => {
         let base64Data = image;
         if (image.startsWith('data:')) {
             const match = image.match(/^data:([a-zA-Z0-9+.-]+\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+            if (!match) return res.status(400).json({error:"Invalid encoded receipt"});
             if (match) {
                 mimeType = match[1];
                 base64Data = match[2];
             }
         }
 
+        if(!/^[A-Za-z0-9+/]+={0,2}$/.test(base64Data)||base64Data.length%4!==0||Buffer.from(base64Data,"base64").length>10*1024*1024) return res.status(400).json({error:"Invalid or oversized file"});
         // If Excel, parse it to CSV string
         if (isExcel) {
             try {
                 const buffer = Buffer.from(base64Data, 'base64');
-                const workbook = XLSX.read(buffer, { type: 'buffer' });
+                const workbook = XLSX.read(buffer, { type: 'buffer', sheetRows:500 });
                 const sheetName = workbook.SheetNames[0];
                 const sheet = workbook.Sheets[sheetName];
                 excelTextContent = XLSX.utils.sheet_to_csv(sheet);
@@ -568,8 +512,8 @@ You MUST classify the receipt or its line items into one of the following exact 
 
 Set the "category_suggestion" field to one of these exact strings.
 
-2. Currency Conversion:
-If the receipt is in USD ($) or any other non-INR currency, convert the amounts into Indian Rupees (INR / ₹) using an approximate exchange rate of 1 USD = 83 INR. All returned amount values in the JSON MUST be in INR.
+2. Original Currency:
+Return the original currency as a three-letter currency code in "currency". Never guess or convert exchange rates. Return the original printed monetary amounts. If currency is unclear, use "UNKNOWN".
 
 3. Format:
 If the receipt has multiple line items, categories, or groups (e.g. Veggies, Snacks, Beverages, Delivery, GST, Service Charge, Delivery Fee), you MUST return an "entries" array.
@@ -578,9 +522,9 @@ For itemized bills (Swiggy, Zomato, Zepto, grocery bills, etc.), return one entr
 
 When the receipt HAS a line-item or category-wise breakdown, return a JSON object with:
 - "entries": array of objects, each with:
-  - "amount" (number, in INR)
+  - "amount" (number, in original currency)
   - "category_suggestion" (string, strictly one of the category names listed above)
-- "amount": number — the GRAND TOTAL paid (including all taxes, GST, service charges, delivery fees, etc., in INR).
+- "amount": number — the GRAND TOTAL paid (including all taxes, GST, service charges, delivery fees, etc., in original currency).
   - IMPORTANT: "amount" MUST be exactly equal to the sum of all "entries[i].amount".
 - "note": string (merchant/store name)
 - "date": string (YYYY-MM-DD or null)
@@ -598,7 +542,7 @@ Return ONLY valid JSON, no other text.`;
         let text = '';
 
         if (GEMINI_API_KEY) {
-            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`;
+            const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${process.env.GEMINI_MODEL||"gemini-2.5-flash"}:generateContent`;
             const geminiBody = {
                 contents: [
                     {
@@ -618,17 +562,17 @@ Return ONLY valid JSON, no other text.`;
                 }
             };
 
-            const geminiResponse = await fetch(geminiUrl, {
+            const geminiResponse = await providerFetch(geminiUrl, {
                 method: 'POST',
                 headers: {
-                    'Content-Type': 'application/json'
+                    'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY
                 },
                 body: JSON.stringify(geminiBody)
             });
 
             if (!geminiResponse.ok) {
                 const errText = await geminiResponse.text();
-                console.error('Gemini scan error:', geminiResponse.status, errText);
+                console.error('Gemini scan error:', geminiResponse.status);
                 return res.status(502).json({ error: 'AI service error. Please try again.' });
             }
 
@@ -664,13 +608,13 @@ Return ONLY valid JSON, no other text.`;
             }
 
             const groqBody = {
-                model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+                model: process.env.GROQ_VISION_MODEL || 'meta-llama/llama-4-scout-17b-16e-instruct',
                 messages: groqMessages,
                 temperature: 0.1,
                 max_tokens: 800
             };
 
-            const groqResponse = await fetch(GROQ_URL, {
+            const groqResponse = await providerFetch(GROQ_URL, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -681,7 +625,7 @@ Return ONLY valid JSON, no other text.`;
 
             if (!groqResponse.ok) {
                 const errText = await groqResponse.text();
-                console.error('Groq scan error:', groqResponse.status, errText);
+                console.error('Groq scan error:', groqResponse.status);
                 return res.status(502).json({ error: 'AI service error. Please try again.' });
             }
 
@@ -695,51 +639,11 @@ Return ONLY valid JSON, no other text.`;
             return res.status(422).json({ error: 'Could not extract transaction details from the image.' });
         }
 
-        const extracted = JSON.parse(jsonMatch[0]);
+        try { return res.json(normalizeReceipt(JSON.parse(jsonMatch[0]))); }
+        catch(err){return res.status(422).json({error:err.message});}
 
-        // Normalize: when entries exist, also expose a grand total amount
-        if (extracted.entries && Array.isArray(extracted.entries)) {
-            if (extracted.entries.length > 1) {
-                const totalFromEntries = extracted.entries.reduce((sum, e) => {
-                    const raw = typeof e.amount === 'number' ? e.amount : parseFloat(e.amount);
-                    const num = Number.isFinite(raw) ? raw : 0;
-                    return sum + num;
-                }, 0);
-                let amount = Number.isFinite(extracted.amount) ? extracted.amount : totalFromEntries;
-
-                // Defensive correction: if the model returned an amount that
-                // is clearly different from the sum of entries (for example 2x),
-                // prefer the sum of entries as the true grand total.
-                if (Number.isFinite(amount) && totalFromEntries > 0) {
-                    const ratio = amount / totalFromEntries;
-                    if (ratio > 1.25 || ratio < 0.75) {
-                        amount = totalFromEntries;
-                    }
-                }
-
-                return res.json({
-                    amount,
-                    entries: extracted.entries,
-                    note: extracted.note || '',
-                    date: extracted.date || null,
-                    type: extracted.type || 'expense'
-                });
-            }
-            if (extracted.entries.length === 1) {
-                const e = extracted.entries[0];
-                return res.json({
-                    amount: typeof extracted.amount === 'number' ? extracted.amount : e.amount,
-                    note: extracted.note || '',
-                    date: extracted.date || null,
-                    category_suggestion: e.category_suggestion || null,
-                    type: extracted.type || 'expense'
-                });
-            }
-        }
-
-        res.json(extracted);
     } catch (err) {
-        console.error('Receipt scan error:', err);
+        console.error('Receipt scan error:',err?.name||'Error');
         res.status(500).json({ error: 'Failed to scan receipt. Please try again.' });
     }
 });
@@ -748,30 +652,17 @@ Return ONLY valid JSON, no other text.`;
 router.post('/chat', authenticateToken, aiLimiter, async (req, res) => {
     try {
         const { message } = req.body;
-        if (!message) {
+        if (typeof message!=="string" || !message.trim() || message.length>4000) {
             return res.status(400).json({ error: 'No message provided' });
         }
 
-        if (!GROQ_API_KEY) {
-            let reply = "This is a mock AI response since no GROQ_API_KEY is configured. To get real answers, please set your API key in the backend `.env` file.";
-            const msg = message.toLowerCase();
-            if (msg.includes("save more") || msg.includes("saving")) {
-                reply = "To save more, try setting up a strict budget for your top spending categories like Food & Dining or Entertainment. You can also automatically transfer a fixed amount to your Savings Goal every month!";
-            } else if (msg.includes("add") && msg.includes("transaction")) {
-                reply = "I'll open the Add Transaction form for you to confirm.\n\n```json\n{\"action\":\"add_transaction\",\"prefill\":{\"type\":\"expense\",\"amount\":500,\"note\":\"Demo AI Transaction\"}}\n```";
-            }
-            return res.json({ reply });
-        }
+        if (!GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
         // Fetch user's categories (main + sub) and accounts for add-transaction intent
         let categoriesList = [];
         let accountsList = [];
         try {
-            const catRes = await pool.query(
-                'SELECT id, name, type, parent_id FROM categories WHERE user_id = $1 ORDER BY parent_id NULLS FIRST, name',
-                [req.userId]
-            );
-            categoriesList = catRes.rows.map(r => ({ id: r.id, name: r.name, type: r.type }));
+            categoriesList=(await getCategoryCatalog(req.userId)).map(c=>({id:c.id,name:c.name,type:c.type}));
         } catch (e) {
             console.warn('AI chat: could not fetch categories', e.message);
         }
@@ -800,7 +691,7 @@ router.post('/chat', authenticateToken, aiLimiter, async (req, res) => {
 
         try {
             const [accsRes, txsRes, bdgtsRes, goalsRes] = await Promise.all([
-                pool.query('SELECT name, balance, type FROM accounts WHERE user_id = $1', [req.userId]),
+                getAccountsWithBalances(req.userId).then(rows=>({rows})),
                 pool.query(
                     `SELECT t.type, t.amount, t.date, t.note, c.name as category_name 
                      FROM transactions t 
@@ -904,25 +795,25 @@ If the user did NOT ask to add a transaction, do not include any \`\`\`json bloc
             body: JSON.stringify(groqBody)
         };
 
-        let groqResponse = await fetch(GROQ_URL, fetchOptions);
+        let groqResponse = await providerFetch(GROQ_URL, fetchOptions);
 
         // 429 (rate limit): short, single retry to favour speed over long waits
         if (!groqResponse.ok && groqResponse.status === 429) {
             await new Promise(r => setTimeout(r, 2000));
-            groqResponse = await fetch(GROQ_URL, fetchOptions);
+            groqResponse = await providerFetch(GROQ_URL, fetchOptions);
         }
         // Simple retry for transient server errors
         if (!groqResponse.ok && [500, 502, 503].includes(groqResponse.status)) {
-            groqResponse = await fetch(GROQ_URL, fetchOptions);
+            groqResponse = await providerFetch(GROQ_URL, fetchOptions);
         }
 
         if (!groqResponse.ok) {
             const errText = await groqResponse.text();
-            console.error('Groq chat error:', groqResponse.status, errText);
+            console.error('Groq chat error:', groqResponse.status);
             let errorMsg = 'AI service error. Please try again.';
             try {
                 const errData = JSON.parse(errText);
-                if (errData?.error?.message) errorMsg = errData.error.message;
+                // Do not expose upstream details or secrets.
             } catch { }
             if (groqResponse.status === 401) {
                 errorMsg = aiUnavailable();
@@ -943,16 +834,7 @@ If the user did NOT ask to add a transaction, do not include any \`\`\`json bloc
                 const parsed = JSON.parse(jsonBlockMatch[1].trim());
                 if (parsed.action === 'add_transaction' && parsed.prefill && typeof parsed.prefill === 'object') {
                     const p = parsed.prefill;
-                    if (p.type && (p.amount !== undefined && p.amount !== null) && p.account_id && p.date) {
-                        addTransactionPrefill = {
-                            type: p.type,
-                            amount: Number(p.amount),
-                            account_id: p.account_id,
-                            date: p.date,
-                            category_id: p.category_id || undefined,
-                            note: p.note || undefined
-                        };
-                    }
+                    addTransactionPrefill=validatePrefill(p,categoriesList,accountsList);
                 }
             } catch (e) {
                 console.warn('AI chat: could not parse add_transaction block', e.message);

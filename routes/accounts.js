@@ -60,7 +60,7 @@ async function getAccountWithBalance(userId, accountId) {
   return { ...result.rows[0], balance: parseFloat(result.rows[0].balance) };
 }
 
-async function getAccountsWithBalances(userId) {
+export async function getAccountsWithBalances(userId) {
   const result = await query(buildBalancesSql(false), [userId]);
   return result.rows.map(row => ({ ...row, balance: parseFloat(row.balance) }));
 }
