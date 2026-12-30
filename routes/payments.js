@@ -5,13 +5,14 @@ import { v4 as uuidv4 } from 'uuid';
 import { query } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { getPlanAmount } from '../services/planPricing.js';
+import { validSignature, verifyCapturedPayment, markPaymentPaid } from '../services/paymentIntegrity.js';
 
 const router = express.Router();
 
 // Single flag for the whole payments feature — flip to 'true' in .env once real
 // Razorpay keys are in place. While false, every route below (including the
 // webhook) short-circuits with 503 and the Razorpay client is never constructed.
-const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true';
+const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true' && !!process.env.RAZORPAY_KEY_ID && !!process.env.RAZORPAY_KEY_SECRET && !!process.env.RAZORPAY_WEBHOOK_SECRET;
 
 const razorpay = PAYMENTS_ENABLED
   ? new Razorpay({
@@ -20,26 +21,13 @@ const razorpay = PAYMENTS_ENABLED
     })
   : null;
 
+router.get('/status',(req,res)=>res.json({enabled:PAYMENTS_ENABLED}));
 router.use((req, res, next) => {
   if (!PAYMENTS_ENABLED) {
     return res.status(503).json({ error: 'Payments are temporarily disabled' });
   }
   next();
 });
-
-// Marks a payments row paid and grants the plan it was created for. Idempotent so it's
-// safe to call from both the webhook and the qr-status polling fallback for the same event.
-async function markPaymentPaid(paymentRow, razorpayPaymentId) {
-  if (paymentRow.status === 'paid') return;
-  await query(
-    `UPDATE payments SET status = 'paid', razorpay_payment_id = $1, updated_at = NOW() WHERE id = $2`,
-    [razorpayPaymentId || null, paymentRow.id]
-  );
-  await query(
-    `UPDATE users SET subscription_tier = $1 WHERE id = $2`,
-    [paymentRow.plan, paymentRow.user_id]
-  );
-}
 
 // POST /api/payments/webhook — Razorpay server-to-server callback.
 // Registered before router.use(authenticateToken) below: Razorpay has no user JWT,
@@ -56,11 +44,7 @@ router.post('/webhook', async (req, res) => {
     return res.status(400).json({ error: 'Missing signature or body' });
   }
 
-  const expectedSignature = crypto.createHmac('sha256', secret).update(req.rawBody).digest('hex');
-  const isValid =
-    expectedSignature.length === signature.length &&
-    crypto.timingSafeEqual(Buffer.from(expectedSignature), Buffer.from(signature));
-
+  const isValid=validSignature(secret,req.rawBody,signature);
   if (!isValid) {
     return res.status(400).json({ error: 'Invalid webhook signature' });
   }
@@ -68,16 +52,21 @@ router.post('/webhook', async (req, res) => {
   try {
     const { event, payload } = req.body;
 
-    if (event === 'qr_code.credited') {
+    if(event==='payment.captured'){
+      const payment=payload?.payment?.entity;
+      if(payment?.order_id){
+        const {rows}=await query("SELECT * FROM payments WHERE order_id=$1 AND method='checkout'",[payment.order_id]);
+        if(rows[0])await markPaymentPaid(rows[0],verifyCapturedPayment(rows[0],payment));
+      }
+    } else if (event === 'qr_code.credited') {
       const qrCodeId = payload?.qr_code?.entity?.id;
       const paymentId = payload?.payment?.entity?.id;
-
-      if (qrCodeId) {
-        const { rows } = await query('SELECT * FROM payments WHERE qr_code_id = $1', [qrCodeId]);
-        if (rows[0]) {
-          await markPaymentPaid(rows[0], paymentId);
-        } else {
-          console.warn(`Webhook: no payments row found for qr_code_id ${qrCodeId}`);
+      if(qrCodeId&&paymentId){
+        const {rows}=await query("SELECT * FROM payments WHERE qr_code_id=$1 AND method='qr'",[qrCodeId]);
+        if(rows[0]){
+          const captures=await razorpay.qrCode.fetchAllPayments(qrCodeId);
+          const payment=captures?.items?.find(p=>p.id===paymentId);
+          await markPaymentPaid(rows[0],verifyCapturedPayment(rows[0],payment,{qr:true}));
         }
       }
     }
@@ -85,8 +74,8 @@ router.post('/webhook', async (req, res) => {
     res.json({ status: 'ok' });
   } catch (err) {
     console.error('Webhook handling error:', err);
-    // Still 200: the signature was valid, this is our bug to fix, not Razorpay's to retry.
-    res.status(200).json({ status: 'error_logged' });
+    // Request a retry when a signed event cannot be processed safely.
+    res.status(500).json({ status: 'retry' });
   }
 });
 
@@ -123,7 +112,7 @@ router.post('/create-order', async (req, res) => {
   } catch (err) {
     console.error('Create order error:', err);
     if (err.statusCode === 401) {
-      return res.status(401).json({ error: 'Razorpay authentication failed' });
+      return res.status(503).json({ error: 'Payment gateway unavailable' });
     }
     res.status(500).json({ error: 'Failed to create order' });
   }
@@ -137,15 +126,7 @@ router.post('/verify-payment', async (req, res) => {
     return res.status(400).json({ success: false, error: 'Missing required payment fields' });
   }
 
-  const expectedSignature = crypto
-    .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-    .digest('hex');
-
-  const isValid =
-    expectedSignature.length === razorpay_signature.length &&
-    crypto.timingSafeEqual(Buffer.from(expectedSignature), Buffer.from(razorpay_signature));
-
+  const isValid=validSignature(process.env.RAZORPAY_KEY_SECRET,`${razorpay_order_id}|${razorpay_payment_id}`,razorpay_signature);
   if (!isValid) {
     return res.status(400).json({ success: false, error: 'Payment signature verification failed' });
   }
@@ -162,7 +143,8 @@ router.post('/verify-payment', async (req, res) => {
       return res.status(404).json({ success: false, error: 'No matching order found for this user' });
     }
 
-    await markPaymentPaid(paymentRow, razorpay_payment_id);
+    const payment=await razorpay.payments.fetch(razorpay_payment_id);
+    await markPaymentPaid(paymentRow,verifyCapturedPayment(paymentRow,payment));
 
     const { rows: userRows } = await query(
       'SELECT id, name, email, phone, photo, subscription_tier, email_verified, created_at FROM users WHERE id = $1',
@@ -214,7 +196,7 @@ router.post('/create-qr', async (req, res) => {
   } catch (err) {
     console.error('Create QR error:', err);
     if (err.statusCode === 401) {
-      return res.status(401).json({ error: 'Razorpay authentication failed' });
+      return res.status(503).json({ error: 'Payment gateway unavailable' });
     }
     res.status(500).json({ error: 'Failed to create QR code' });
   }
@@ -244,8 +226,9 @@ router.get('/qr-status/:qr_code_id', async (req, res) => {
 
     if (qr.status === 'closed' && qr.close_reason === 'paid') {
       const payments = await razorpay.qrCode.fetchAllPayments(qr_code_id);
-      const paymentId = payments?.items?.[0]?.id;
-      await markPaymentPaid(paymentRow, paymentId);
+      const payment=payments?.items?.find(p=>p.status==="captured"&&Number(p.amount)===Number(paymentRow.amount)&&p.currency==="INR");
+      if(!payment)return res.json({status:"pending"});
+      await markPaymentPaid(paymentRow,verifyCapturedPayment(paymentRow,payment,{qr:true}));
       return res.json({ status: 'paid' });
     }
 

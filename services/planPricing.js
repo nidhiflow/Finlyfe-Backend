@@ -15,7 +15,8 @@ export function getPlanAmount(plan, billingCycle) {
   const planPrices = PLAN_PRICES[plan];
   if (!planPrices) return null;
 
-  const cycle = billingCycle === 'yearly' ? 'yearly' : 'monthly';
+  const cycle = billingCycle ?? 'monthly';
+  if (!['monthly','yearly'].includes(cycle)) return null;
   const amount = planPrices[cycle];
   if (!amount) return null;
 
