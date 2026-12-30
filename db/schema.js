@@ -41,6 +41,8 @@ export async function syncSchema() {
         created_at TIMESTAMP DEFAULT NOW()
       );
       ALTER TABLE accounts ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES accounts(id) ON DELETE CASCADE;
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS bank_name TEXT;
+      ALTER TABLE accounts ADD COLUMN IF NOT EXISTS payment_modes TEXT[];
 
       -- Categories table
       CREATE TABLE IF NOT EXISTS categories (
@@ -70,6 +72,7 @@ export async function syncSchema() {
         created_at TIMESTAMP DEFAULT NOW()
       );
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS type TEXT DEFAULT 'expense';
+      ALTER TABLE transactions ADD COLUMN IF NOT EXISTS payment_method TEXT;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS note TEXT;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS to_account_id TEXT;
       ALTER TABLE transactions ADD COLUMN IF NOT EXISTS photo TEXT;

@@ -2,6 +2,7 @@ import express from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { computeNextDue, isOccurrenceAllowed, normalizeEndType, nextAfterPause, validateSchedule } from '../services/recurrence.js';
 import { appendDateRange } from '../services/financialCalendar.js';
+import { validPaymentMethod, isLegacyDigitalAccount } from '../services/paymentMethods.js';
 import { validateTransaction } from '../services/transactionValidation.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
 import { query, pool, isSavings } from '../db/index.js';
@@ -131,7 +132,7 @@ router.get('/:id', async (req, res) => {
 
 // Only fields explicitly permitted by the transaction form can be stored.
 const fields = ['type','amount','category_id','subcategory_id','account_id','to_account_id',
-  'title','note','date','photo','is_recurring','repeat_frequency','repeat_interval',
+  'title','note','date','photo','payment_method','is_recurring','repeat_frequency','repeat_interval',
   'repeat_day_of_month','next_due_date','repeat_end_type','repeat_end_date',
   'repeat_occurrences_total','auto_create','reminder_days_before','status'];
 
@@ -150,6 +151,8 @@ function buildTransaction(body, old = {}) {
   else { t.to_account_id = null; }
   t.repeat_end_type = normalizeEndType(t.repeat_end_type);
   t.repeat_interval = t.repeat_interval ?? 1;
+  t.payment_method=t.payment_method===''?null:t.payment_method??null;
+  if(!validPaymentMethod(t.payment_method))throw Error('Invalid payment method');
   validateTransaction(t);
   t.date = new Date(t.date).toISOString();
   if (t.is_recurring) {
@@ -172,10 +175,18 @@ function buildTransaction(body, old = {}) {
   }
   return t;
 }
-async function validateReferences(t, userId) {
+async function validateReferences(t, userId, old = {}) {
   const ids = t.type === 'transfer' ? [t.account_id, t.to_account_id] : [t.account_id];
-  const accounts = await query('SELECT id FROM accounts WHERE user_id = $1 AND id = ANY($2::text[])', [userId, ids]);
+  const accounts = await query('SELECT id,type,payment_modes FROM accounts WHERE user_id = $1 AND id = ANY($2::text[])', [userId, ids]);
   if (accounts.rowCount !== ids.length) throw new Error('Account not found');
+  const source=accounts.rows.find(a=>a.id===t.account_id);
+  const destination=accounts.rows.find(a=>a.id===t.to_account_id);
+  if((isLegacyDigitalAccount(source?.type)&&old.account_id!==source.id)||
+    (isLegacyDigitalAccount(destination?.type)&&old.to_account_id!==destination.id))
+    throw Error('Choose the actual bank account for new entries. Existing digital-account history is preserved.');
+  if(t.payment_method && Array.isArray(source?.payment_modes) && !source.payment_modes.includes(t.payment_method) &&
+    !(old.account_id===t.account_id && old.payment_method===t.payment_method))
+    throw Error('Enable this payment method on the selected account first');
   if (t.type === 'transfer') return;
   const catalog = await getCategoryCatalog(userId);
   const local = catalog.find(c => c.id === t.category_id);
@@ -209,7 +220,7 @@ router.post('/batch',async(req,res)=>{
     await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.userId]);
     const prior=await client.query('SELECT * FROM transactions WHERE user_id=$1 AND id LIKE $2',[req.userId,base+':%']);
     if(prior.rows.length){
-      if(prior.rows.length!==records.length||records.some((t,i)=>{const row=prior.rows.find(r=>r.id===base+':'+i);return !row||['type','amount','category_id','subcategory_id','account_id','date','note'].some(k=>k==='amount'?Number(row[k])!==Number(t[k]):String(row[k]??'')!==String(t[k]??''))})){
+      if(prior.rows.length!==records.length||records.some((t,i)=>{const row=prior.rows.find(r=>r.id===base+':'+i);return !row||['type','amount','category_id','subcategory_id','account_id','date','note','payment_method'].some(k=>k==='amount'?Number(row[k])!==Number(t[k]):String(row[k]??'')!==String(t[k]??''))})){
         await client.query('ROLLBACK');return res.status(409).json({error:'This receipt was already saved or changed. Review the ledger before retrying.'});
       }
       await client.query('COMMIT');return res.json({count:prior.rows.length,duplicate:true});
@@ -244,7 +255,7 @@ router.put('/:id', async (req, res) => {
     const old = rows[0];
     if (!old) return res.status(404).json({ error: 'Transaction not found' });
     let t;
-    try { t = buildTransaction(req.body, old); await validateReferences(t, req.userId); }
+    try { t = buildTransaction(req.body, old); await validateReferences(t, req.userId, old); }
     catch (err) { return res.status(400).json({ error: err.message }); }
     if (req.body.photo && typeof req.body.photo === 'string' && !req.body.photo.startsWith('http')) {
       t.photo = await uploadImage(req.body.photo);
