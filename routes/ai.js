@@ -1,3 +1,4 @@
+import {requirePremium} from '../services/tier.js';
 import { currentFinancialMonth, monthBounds, shiftMonth } from '../services/financialCalendar.js';
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
@@ -58,7 +59,7 @@ async function getUserCurrency(userId) {
 }
 
 // GET /api/ai/insights — AI coach style spending insights
-router.get('/insights', authenticateToken, aiLimiter, async (req, res) => {
+router.get('/insights', authenticateToken, requirePremium('AI and receipt scanning'), aiLimiter, async (req, res) => {
     try {
         if (!GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
@@ -195,7 +196,7 @@ Please write 2–3 key insights and 1–2 simple recommended next actions.`;
 });
 
 // GET /api/ai/chart-summary — AI summary for the current chart date range
-router.get('/chart-summary', authenticateToken, aiLimiter, async (req, res) => {
+router.get('/chart-summary', authenticateToken, requirePremium('AI and receipt scanning'), aiLimiter, async (req, res) => {
     try {
         if (!GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
@@ -321,7 +322,7 @@ Rules:
 });
 
 // GET /api/ai/budget-suggestions — AI-suggested budget amounts from recent spending
-router.get('/budget-suggestions', authenticateToken, aiLimiter, async (req, res) => {
+router.get('/budget-suggestions', authenticateToken, requirePremium('AI and receipt scanning'), aiLimiter, async (req, res) => {
     try {
 
         const monthParam=req.query.month || currentFinancialMonth();
@@ -418,7 +419,7 @@ Be practical: suggest slightly above average spending to allow flexibility. Roun
 });
 
 // POST /api/ai/scan-receipt — Scan a receipt image and extract transaction details
-router.post('/scan-receipt', authenticateToken, aiLimiter, async (req, res) => {
+router.post('/scan-receipt', authenticateToken, requirePremium('AI and receipt scanning'), aiLimiter, async (req, res) => {
     try {
         if (!GEMINI_API_KEY && !GROQ_API_KEY) return res.status(503).json({error:'AI service is not configured. Please try again later or enter data manually.'});
 
@@ -650,7 +651,7 @@ Return ONLY valid JSON, no other text.`;
 });
 
 // POST /api/ai/chat — AI Agent chat
-router.post('/chat', authenticateToken, aiLimiter, async (req, res) => {
+router.post('/chat', authenticateToken, requirePremium('AI and receipt scanning'), aiLimiter, async (req, res) => {
     try {
         const { message } = req.body;
         if (typeof message!=="string" || !message.trim() || message.length>4000) {

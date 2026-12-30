@@ -1,4 +1,5 @@
 import jwt from 'jsonwebtoken';
+import {query} from '../db/index.js';
 
 const JWT_SECRET_FALLBACK_ALLOWED = process.env.NODE_ENV !== 'production';
 if (!process.env.JWT_SECRET && !JWT_SECRET_FALLBACK_ALLOWED) {
@@ -19,12 +20,13 @@ export function authenticateToken(req, res, next) {
     return res.status(401).json({ error: 'Access token missing' });
   }
 
-  jwt.verify(token, JWT_SECRET, (err, decoded) => {
+  jwt.verify(token, JWT_SECRET, async (err, decoded) => {
     if (err) {
       return res.status(403).json({ error: 'Invalid or expired token' });
     }
     req.userId = decoded.id || decoded.userId;
     req.user = { id: req.userId, ...decoded };
-    next();
+    try{const {rows}=await query('SELECT auth_version FROM users WHERE id=$1',[req.userId]);if(!rows[0]||Number(rows[0].auth_version)!==Number(decoded.ver||0))return res.status(401).json({error:'Session expired. Sign in again.'});next();}
+    catch{res.status(503).json({error:'Could not verify session'});}
   });
 }

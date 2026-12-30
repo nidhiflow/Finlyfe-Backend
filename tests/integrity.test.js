@@ -30,7 +30,7 @@ test('Drive refresh token encrypted, authenticated and multipart body has proper
 test('payment signature verification, server pricing and calendar-clamped renewals',()=>{
  const secret='test-secret',data='order|capture',sig=crypto.createHmac('sha256',secret).update(data).digest('hex');
  assert.equal(validSignature(secret,data,sig),true);assert.equal(validSignature(secret,data,'0'.repeat(64)),false);
- assert.equal(getPlanAmount('Premium','monthly').amount,9900);assert.equal(getPlanAmount('Pro','monthly'),null);assert.equal(getPlanAmount('Premium','weekly'),null);
+ delete process.env.FINLY_PREMIUM_MONTHLY_PAISE;assert.equal(getPlanAmount('Premium','monthly'),null);process.env.FINLY_PREMIUM_MONTHLY_PAISE='9900';assert.equal(getPlanAmount('Premium','monthly').amount,9900);delete process.env.FINLY_PREMIUM_MONTHLY_PAISE;assert.equal(getPlanAmount('Pro','monthly'),null);assert.equal(getPlanAmount('Premium','weekly'),null);
  assert.equal(extendPlanExpiry('2024-01-31T12:00:00Z','monthly').toISOString(),'2024-02-29T12:00:00.000Z');
  assert.equal(extendPlanExpiry('2024-02-29T12:00:00Z','yearly').toISOString(),'2025-02-28T12:00:00.000Z');
 });

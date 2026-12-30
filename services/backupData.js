@@ -1,6 +1,7 @@
+import {getEntitlement} from './tier.js';
 // Raw snapshot is needed: account API exposes computed balances, not opening balances.
 import { pool } from '../db/index.js';
-import { validPaymentMethod, validPaymentModes } from './paymentMethods.js';
+import { validPaymentMethod, validPaymentModes, isLegacyDigitalAccount } from './paymentMethods.js';
 import { validMonthlyBalanceSetting } from './monthlyBalance.js';
 import { validateSchedule } from './recurrence.js';
 const tables = {
@@ -120,6 +121,13 @@ export async function restoreBackupData(data,userId) {
   const client=await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[userId]);
+    const entitlement=await getEntitlement(userId,client);
+    if(!entitlement?.premium){
+      const current=(await client.query('SELECT id,type FROM accounts WHERE user_id=$1',[userId])).rows.filter(a=>!isLegacyDigitalAccount(a.type));
+      const incoming=data.accounts.filter(a=>!isLegacyDigitalAccount(a.type));
+      if(incoming.length>1&&incoming.some(a=>!current.some(c=>c.id===a.id)))throw Object.assign(Error('Restoring new additional accounts requires Premium; existing historical accounts are retained.'),{code:'PREMIUM_REQUIRED'});
+    }
     for(const key of ['goal_contributions','transactions','budgets','goals','categories','accounts'])
       await client.query('DELETE FROM '+tableName(key)+' WHERE user_id = $1',[userId]);
     for(const key of Object.keys(tables)) {

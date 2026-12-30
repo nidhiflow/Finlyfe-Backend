@@ -1,3 +1,4 @@
+import {getEntitlement,requirePremium} from '../services/tier.js';
 import express from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { computeNextDue, isOccurrenceAllowed, normalizeEndType, nextAfterPause, validateSchedule } from '../services/recurrence.js';
@@ -79,7 +80,7 @@ router.get('/recurring', async (req, res) => {
   }
 });
 
-router.patch('/:id/recurrence', async (req, res) => {
+router.patch('/:id/recurrence',(req,res,next)=>req.body.status==='active'?requirePremium('Recurring automation')(req,res,next):next(), async (req, res) => {
   try {
     const { status } = req.body;
     if (!['active', 'paused'].includes(status)) return res.status(400).json({ error: 'Invalid recurrence status' });
@@ -206,7 +207,7 @@ async function validateReferences(t, userId, old = {}) {
 }
 // Receipt breakdown: validate every line before writing, then post atomically.
 // Stable IDs make a retry of the exact same reviewed receipt harmless.
-router.post('/batch',async(req,res)=>{
+router.post('/batch',requirePremium('Split receipts'),async(req,res)=>{
   const {request_id,entries}=req.body;
   if(typeof request_id!=='string'||!/^[a-zA-Z0-9-]{10,80}$/.test(request_id)||!Array.isArray(entries)||entries.length<2||entries.length>30)
     return res.status(400).json({error:'Invalid receipt batch'});
@@ -238,11 +239,19 @@ router.post('/', async (req, res) => {
   try { t = buildTransaction(req.body); await validateReferences(t, req.userId); }
   catch (err) { return res.status(400).json({ error: err.message }); }
   try {
+    if((t.type==='transfer'||t.is_recurring||t.photo)&&!(await getEntitlement(req.userId))?.premium)return res.status(403).json({code:'PREMIUM_REQUIRED',error:'Transfers, recurring and receipts require Premium'});
+    const requestId=req.body.request_id;
+    if(requestId!=null&&(typeof requestId!=='string'||!/^[-_a-zA-Z0-9]{10,80}$/.test(requestId)))return res.status(400).json({error:'Invalid request ID'});
+    const txId=requestId?'manual:'+createHash('sha256').update(req.userId+':'+requestId).digest('hex'):randomUUID();
+    const same=(row)=>['type','amount','category_id','subcategory_id','account_id','to_account_id','date','note','payment_method','is_recurring'].every(k=>k==='amount'?Number(row[k])===Number(t[k]):String(row[k]??'')===String(t[k]??''));
+    const prior=(await query('SELECT * FROM transactions WHERE id=$1 AND user_id=$2',[txId,req.userId])).rows[0];
+    if(prior)return same(prior)?res.json(mapTransactionRow(prior)):res.status(409).json({error:'This draft was already saved with different details. Check your ledger.'});
     if (t.photo) t.photo = await uploadImage(t.photo);
     const keys = ['id','user_id',...fields];
-    const values = [randomUUID(), req.userId, ...fields.map(k => t[k] ?? null)];
+    const values = [txId, req.userId, ...fields.map(k => t[k] ?? null)];
     const result = await query(`INSERT INTO transactions (${keys.join(',')})
-      VALUES (${keys.map((_, i) => '$' + (i+1)).join(',')}) RETURNING *`, values);
+      VALUES (${keys.map((_, i) => '$' + (i+1)).join(',')}) ON CONFLICT(id) DO NOTHING RETURNING *`, values);
+    if(!result.rowCount){const replay=(await query('SELECT * FROM transactions WHERE id=$1 AND user_id=$2',[txId,req.userId])).rows[0];return replay&&same(replay)?res.json(mapTransactionRow(replay)):res.status(409).json({error:'Draft already saved; review ledger.'});}
     res.status(201).json(mapTransactionRow(result.rows[0]));
   } catch (err) { console.error('Create transaction:', err.message); res.status(500).json({ error: 'Could not save transaction' }); }
 });
@@ -257,6 +266,7 @@ router.put('/:id', async (req, res) => {
     let t;
     try { t = buildTransaction(req.body, old); await validateReferences(t, req.userId, old); }
     catch (err) { return res.status(400).json({ error: err.message }); }
+    if(((t.type==='transfer'&&old.type!=='transfer')||(t.is_recurring&&!old.is_recurring)||(req.body.photo&&req.body.photo!==old.photo))&&!(await getEntitlement(req.userId))?.premium)return res.status(403).json({code:'PREMIUM_REQUIRED',error:'This change requires Premium'});
     if (req.body.photo && typeof req.body.photo === 'string' && !req.body.photo.startsWith('http')) {
       t.photo = await uploadImage(req.body.photo);
     }
@@ -272,16 +282,23 @@ router.put('/:id', async (req, res) => {
   } catch (err) { console.error('Update transaction:', err.message); res.status(500).json({ error: 'Could not update transaction' }); }
 });
 
-// Delete transaction
-router.delete('/:id', async (req, res) => {
-  try {
-    const result = await query('DELETE FROM transactions WHERE id = $1 AND user_id = $2 RETURNING *', [req.params.id, req.userId]);
-    if (result.rows.length === 0) return res.status(404).json({ error: "Transaction not found" });
-    if (result.rows[0].photo) await deleteImage(result.rows[0].photo);
-    res.json({ message: "Success" });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+// Recover a deleted row for ten minutes. No cross-user access.
+router.post('/:id/undo',async(req,res)=>{
+ const client=await pool.connect();try{await client.query('BEGIN');const {rows}=await client.query('SELECT record FROM deleted_transactions WHERE id=$1 AND user_id=$2 AND expires_at>NOW() FOR UPDATE',[req.params.id,req.userId]);const t=rows[0]?.record;
+ if(!t){await client.query('ROLLBACK');return res.status(404).json({error:'Undo period expired or entry not found'});}
+ const keys=['id','user_id',...fields,'repeat_group_id','repeat_occurrences_current','created_at'];
+ const accountIds=[t.account_id,t.to_account_id].filter(Boolean);if(accountIds.length){const a=await client.query('SELECT id FROM accounts WHERE user_id=$1 AND id=ANY($2::text[])',[req.userId,accountIds]);if(a.rows.length!==new Set(accountIds).size){await client.query('ROLLBACK');return res.status(409).json({error:'An original account no longer exists'});}}
+ if(t.is_recurring&&!(await getEntitlement(req.userId,client))?.premium)t.status='paused';
+ await client.query(`INSERT INTO transactions(${keys.join(',')}) VALUES(${keys.map((_,i)=>'$'+(i+1)).join(',')})`,keys.map(k=>t[k]??null));
+ await client.query('DELETE FROM deleted_transactions WHERE id=$1 AND user_id=$2',[req.params.id,req.userId]);await client.query('COMMIT');res.json({message:'Transaction restored'});
+ }catch(e){await client.query('ROLLBACK');console.error('Undo failed',e.message);res.status(409).json({error:'Could not restore this transaction. Check its account and category.'});}finally{client.release();}
 });
-
+router.delete('/:id', async (req, res) => {
+ const client=await pool.connect();try{await client.query('BEGIN');
+ const result=await client.query('DELETE FROM transactions WHERE id=$1 AND user_id=$2 RETURNING *',[req.params.id,req.userId]);
+ if(!result.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Transaction not found'});}
+ const {rows}=await client.query("INSERT INTO deleted_transactions(id,user_id,record,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '10 minutes') ON CONFLICT(id) DO UPDATE SET record=EXCLUDED.record,expires_at=EXCLUDED.expires_at RETURNING expires_at",[req.params.id,req.userId,JSON.stringify(result.rows[0])]);
+ await client.query('COMMIT');res.json({message:'Transaction deleted',undoAvailableUntil:rows[0].expires_at});
+ }catch(e){await client.query('ROLLBACK');res.status(500).json({error:'Could not delete transaction'});}finally{client.release();}
+});
 export default router;
