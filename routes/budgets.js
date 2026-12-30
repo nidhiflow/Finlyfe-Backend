@@ -2,6 +2,7 @@ import express from 'express';
 import { randomUUID } from 'node:crypto';
 import { query, pool } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
+import { monthBounds } from '../services/financialCalendar.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
 const router = express.Router();
 router.use(authenticateToken);
@@ -14,7 +15,7 @@ async function validateCategory(userId,id) {
   return rows.length>0;
 }
 router.get('/', async (req,res)=>{
-  const {month,startDate,endDate}=req.query;
+  const {month}=req.query;
   if(month && !validMonth(month)) return res.status(400).json({error:'Invalid month'});
   try {
     // Prefer month-specific limits over old generic monthly limits; show only the
@@ -25,14 +26,11 @@ router.get('/', async (req,res)=>{
       ORDER BY category_id,${month?'user_id':'period'},(period=$2) DESC NULLS LAST,created_at DESC NULLS LAST,id DESC`,[req.userId,month||null]);
     let spend=new Map();
     if(month) {
-      const first=new Date(month+'-01T00:00:00.000Z');
-      const next=new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,1));
-      const from=startDate?new Date(startDate):first,to=endDate?new Date(endDate):next;
-      if(!Number.isFinite(+from)||!Number.isFinite(+to)||to<=from||to-from>32*86400000||
-        Math.abs(from-first)>86400000||Math.abs(to-next)>86400000) return res.status(400).json({error:'Invalid month date range'});
+      // Month boundaries are authoritative across all financial views.
+      const {start:from,end:to}=monthBounds(month);
       const s=await query(`SELECT category_id,SUM(amount) AS spent FROM transactions
         WHERE user_id=$1 AND type IN ('expense','savings') AND date::timestamptz >= $2::timestamptz
-        AND date::timestamptz < $3::timestamptz GROUP BY category_id`,[req.userId,from.toISOString(),to.toISOString()]);
+        AND date::timestamptz < $3::timestamptz GROUP BY category_id`,[req.userId,from,to]);
       spend=new Map(s.rows.map(x=>[x.category_id,Number(x.spent)]));
     }
     res.json({categories:rows.map(r=>({...r,spent:spend.get(r.category_id)||0}))});

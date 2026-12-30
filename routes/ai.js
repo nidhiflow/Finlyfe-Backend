@@ -1,3 +1,4 @@
+import { currentFinancialMonth, monthBounds, shiftMonth } from '../services/financialCalendar.js';
 import express from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import rateLimit from 'express-rate-limit';
@@ -323,11 +324,11 @@ Rules:
 router.get('/budget-suggestions', authenticateToken, aiLimiter, async (req, res) => {
     try {
 
-        const monthParam=req.query.month || new Date().toISOString().slice(0,7);
+        const monthParam=req.query.month || currentFinancialMonth();
         if(typeof monthParam!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam))return res.status(400).json({error:'Invalid month'});
-        const endDate=new Date(monthParam+'-01T00:00:00Z');
-        const startDate=new Date(Date.UTC(endDate.getUTCFullYear(),endDate.getUTCMonth()-3,1));
-        const {rows}=await pool.query("SELECT category_id,SUM(amount) AS total FROM transactions WHERE user_id=$1 AND type IN ('expense','savings') AND date >= $2 AND date < $3 GROUP BY category_id",[req.userId,startDate.toISOString(),endDate.toISOString()]);
+        const endDate=monthBounds(monthParam).start;
+        const startDate=monthBounds(shiftMonth(monthParam,-3)).start;
+        const {rows}=await pool.query("SELECT category_id,SUM(amount) AS total FROM transactions WHERE user_id=$1 AND type IN ('expense','savings') AND date::timestamptz >= $2::timestamptz AND date::timestamptz < $3::timestamptz GROUP BY category_id",[req.userId,startDate,endDate]);
         const catalog=await getCategoryCatalog(req.userId);
         const spending=rows.map(r=>({categoryId:r.category_id,categoryName:catalog.find(c=>c.id===r.category_id)?.name||r.category_id,totalSpent:Number(r.total)})).filter(r=>r.categoryId&&r.totalSpent>0);
         if(!spending.length)return res.json({suggestions:[]});

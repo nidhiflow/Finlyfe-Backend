@@ -1,6 +1,7 @@
 import express from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { computeNextDue, isOccurrenceAllowed, normalizeEndType, nextAfterPause, validateSchedule } from '../services/recurrence.js';
+import { appendDateRange } from '../services/financialCalendar.js';
 import { validateTransaction } from '../services/transactionValidation.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
 import { query, pool, isSavings } from '../db/index.js';
@@ -31,20 +32,9 @@ router.get('/', async (req, res) => {
                LEFT JOIN accounts a2 ON t.to_account_id = a2.id 
                WHERE t.user_id = $1`;
     const params = [req.userId];
-    let idx = 2;
+    sql=appendDateRange(sql,params,{month,startDate,endDate});
+    let idx=params.length+1;
 
-    if (month) {
-      sql += ` AND LEFT(t.date, 7) = $${idx++}`;
-      params.push(month);
-    }
-    if (startDate) {
-      sql += ` AND t.date >= $${idx++}`;
-      params.push(startDate);
-    }
-    if (endDate) {
-      sql += ` AND t.date <= $${idx++}`;
-      params.push(/^\d{4}-\d{2}-\d{2}$/.test(endDate) ? endDate + "T23:59:59.999Z" : endDate);
-    }
     if (category_id) {
       sql += ` AND t.category_id = $${idx++}`;
       params.push(category_id);
@@ -67,6 +57,7 @@ router.get('/', async (req, res) => {
     const result = await query(sql, params);
     res.json(result.rows.map(mapTransactionRow));
   } catch (err) {
+    if(err instanceof RangeError)return res.status(400).json({error:err.message});
     console.error('Get transactions error:', err);
     res.status(500).json({ error: err.message });
   }
