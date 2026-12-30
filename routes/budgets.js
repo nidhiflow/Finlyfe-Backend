@@ -5,12 +5,13 @@ import { query, pool } from '../db/index.js';
 import { authenticateToken } from '../middleware/auth.js';
 import { monthBounds } from '../services/financialCalendar.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
+import {expenseSql} from '../services/cashFlow.js';
 const router = express.Router();
 router.use(authenticateToken);
 const validMonth = value => typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 const validAmount = value => value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value)) && Number(value)>0 && Number(value)<=1e12 && Math.abs(Number(value)*100-Math.round(Number(value)*100))<1e-4;
 async function validateCategory(userId,id) {
-  if (typeof id !== 'string' || !id) return false;
+  if (typeof id !== 'string' || !id || id==='savings') return false;
   if ((await getCategoryCatalog(userId)).some(x=>x.id===id && x.type==='expense')) return true;
   const {rows}=await query("SELECT id FROM categories WHERE user_id=$1 AND id=$2 AND type='expense' AND parent_id IS NULL",[userId,id]);
   return rows.length>0;
@@ -29,8 +30,8 @@ router.get('/', async (req,res)=>{
     if(month) {
       // Month boundaries are authoritative across all financial views.
       const {start:from,end:to}=monthBounds(month);
-      const s=await query(`SELECT category_id,SUM(amount) AS spent FROM transactions
-        WHERE user_id=$1 AND type IN ('expense','savings') AND date::timestamptz >= $2::timestamptz
+      const s=await query(`SELECT category_id,SUM(amount) AS spent FROM transactions t
+        WHERE t.user_id=$1 AND ${expenseSql()} AND date::timestamptz >= $2::timestamptz
         AND date::timestamptz < $3::timestamptz GROUP BY category_id`,[req.userId,from,to]);
       spend=new Map(s.rows.map(x=>[x.category_id,Number(x.spent)]));
     }

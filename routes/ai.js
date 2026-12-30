@@ -1,3 +1,4 @@
+import {expenseSql,legacyAllocationSql} from '../services/cashFlow.js';
 import {requirePremium} from '../services/tier.js';
 import { currentFinancialMonth, monthBounds, shiftMonth } from '../services/financialCalendar.js';
 import express from 'express';
@@ -329,7 +330,7 @@ router.get('/budget-suggestions', authenticateToken, requirePremium('AI and rece
         if(typeof monthParam!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam))return res.status(400).json({error:'Invalid month'});
         const endDate=monthBounds(monthParam).start;
         const startDate=monthBounds(shiftMonth(monthParam,-3)).start;
-        const {rows}=await pool.query("SELECT category_id,SUM(amount) AS total FROM transactions WHERE user_id=$1 AND type IN ('expense','savings') AND date::timestamptz >= $2::timestamptz AND date::timestamptz < $3::timestamptz GROUP BY category_id",[req.userId,startDate,endDate]);
+        const {rows}=await pool.query(`SELECT category_id,SUM(amount) AS total FROM transactions t WHERE t.user_id=$1 AND ${expenseSql()} AND date::timestamptz >= $2::timestamptz AND date::timestamptz < $3::timestamptz GROUP BY category_id`,[req.userId,startDate,endDate]);
         const catalog=await getCategoryCatalog(req.userId);
         const spending=rows.map(r=>({categoryId:r.category_id,categoryName:catalog.find(c=>c.id===r.category_id)?.name||r.category_id,totalSpent:Number(r.total)})).filter(r=>r.categoryId&&r.totalSpent>0);
         if(!spending.length)return res.json({suggestions:[]});
@@ -695,7 +696,7 @@ router.post('/chat', authenticateToken, requirePremium('AI and receipt scanning'
             const [accsRes, txsRes, bdgtsRes, goalsRes] = await Promise.all([
                 getAccountsWithBalances(req.userId).then(rows=>({rows})),
                 pool.query(
-                    `SELECT t.type, t.amount, t.date, t.note, c.name as category_name 
+                    `SELECT CASE WHEN ${legacyAllocationSql()} THEN 'legacy allocation' ELSE t.type END AS type, t.amount, t.date, t.note, c.name as category_name 
                      FROM transactions t 
                      LEFT JOIN categories c ON t.category_id = c.id 
                      WHERE t.user_id = $1 

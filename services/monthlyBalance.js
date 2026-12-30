@@ -1,4 +1,5 @@
 import {query, pool} from '../db/index.js';
+import {accountJoins,cashFlowSelect,cashFlowSummary,isLiquidAccount} from './cashFlow.js';
 import {currentFinancialMonth,shiftMonth,monthBounds,validMonth,FINANCIAL_TIME_ZONE} from './financialCalendar.js';
 
 export const MONTH_BALANCE_KEY='month_balance:';
@@ -37,17 +38,8 @@ export async function getMonthlyBalance(userId,month) {
     const choice=resolveCarryForward(prefs.rows,month);
     // Automatic preference deliberately ignores an explicit future month override.
     const automatic=resolveCarryForward(prefs.rows.filter(r=>r.key.startsWith(MONTH_AUTO_KEY)),next).enabled;
-    const totals=(await client.query(`SELECT
-      COALESCE(SUM(t.amount) FILTER(WHERE t.type='income'),0) AS income,
-      COALESCE(SUM(t.amount) FILTER(WHERE t.type='expense' AND NOT (
-        LOWER(COALESCE(t.category_id,'')) LIKE '%saving%' OR LOWER(COALESCE(t.category_id,'')) LIKE '%invest%' OR
-        LOWER(COALESCE(c.name,'')) LIKE '%saving%' OR LOWER(COALESCE(c.name,'')) LIKE '%invest%' OR
-        LOWER(COALESCE(t.note,'')) LIKE '%saving%' OR LOWER(COALESCE(t.note,'')) LIKE '%invest%')),0) AS expense,
-      COALESCE(SUM(t.amount) FILTER(WHERE t.type='savings' OR (t.type='expense' AND (
-        LOWER(COALESCE(t.category_id,'')) LIKE '%saving%' OR LOWER(COALESCE(t.category_id,'')) LIKE '%invest%' OR
-        LOWER(COALESCE(c.name,'')) LIKE '%saving%' OR LOWER(COALESCE(c.name,'')) LIKE '%invest%' OR
-        LOWER(COALESCE(t.note,'')) LIKE '%saving%' OR LOWER(COALESCE(t.note,'')) LIKE '%invest%'))),0) AS savings
-      FROM transactions t LEFT JOIN categories c ON c.id=t.category_id AND c.user_id=t.user_id
+    const totals=(await client.query(`SELECT ${cashFlowSelect}
+      FROM transactions t ${accountJoins}
       WHERE t.user_id=$1 AND t.date::timestamptz>=$2::timestamptz AND t.date::timestamptz<$3::timestamptz`,[userId,start,end])).rows[0];
     const rows=(await client.query(`WITH tx AS (
        SELECT t.account_id,t.to_account_id,t.type,t.amount,t.date::timestamptz AS at
@@ -78,11 +70,12 @@ export async function getMonthlyBalance(userId,month) {
       return {id:a.id,name:a.name,type:a.type,opening,newOpening,movement:money(closing-opening-newOpening),closing};
     });
     const sum=key=>accounts.reduce((s,a)=>s+Math.round(a[key]*100),0)/100;
-    const income=money(totals.income),expense=money(totals.expense),savings=money(totals.savings),net=money(income-expense-savings);
+    const summary=cashFlowSummary(totals);
+    const liquidClosing=money(accounts.filter(a=>isLiquidAccount(a.type)).reduce((sum,a)=>sum+a.closing,0));
     const opening=sum('opening'),newOpening=sum('newOpening'),movement=sum('movement'),closing=sum('closing');
     await client.query('COMMIT');
     return {month,calendar:FINANCIAL_TIME_ZONE,...choice,canSetAutomatic:month===current,automatic,nextMonth:next,
-      income,expense,savings,balance:net,opening,newOpening,movement,closing,
-      unallocatedDifference:money(net-movement),displayBalance:choice.enabled?closing:net,accounts};
+      ...summary,opening,newOpening,movement,closing,liquidClosing,
+      unallocatedDifference:money(summary.savings-summary.legacyAllocated-movement),displayBalance:choice.enabled?closing:summary.balance,accounts};
   }catch(err){await client.query('ROLLBACK');throw err;}finally{client.release();}
 }

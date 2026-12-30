@@ -6,7 +6,8 @@ import { appendDateRange } from '../services/financialCalendar.js';
 import { validPaymentMethod, isLegacyDigitalAccount, isStandardPaymentMethod } from '../services/paymentMethods.js';
 import { validateTransaction } from '../services/transactionValidation.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
-import { query, pool, isSavings } from '../db/index.js';
+import { query, pool } from '../db/index.js';
+import {isLegacyAllocation,legacyAllocationSql,expenseSql,investmentDirectionSql,COST_SUBCATEGORIES} from '../services/cashFlow.js';
 import { uploadImage, deleteImage } from '../services/cloudinary.js';
 import { authenticateToken } from '../middleware/auth.js';
 
@@ -16,8 +17,7 @@ router.use(authenticateToken);
 
 function mapTransactionRow(row) {
   if (!row) return row;
-  const isSaving = isSavings(row.category_id, row.category_name, row.note);
-  if (isSaving && row.type === 'expense') {
+  if (isLegacyAllocation(row) && row.type === 'expense') {
     return { ...row, type: 'savings' };
   }
   return row;
@@ -27,11 +27,11 @@ function mapTransactionRow(row) {
 router.get('/', async (req, res) => {
   try {
     const { month, category_id, startDate, endDate, type, search, limit, offset } = req.query;
-    let sql = `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name 
+    let sql = `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name, ${investmentDirectionSql} AS investment_direction 
                FROM transactions t 
-               LEFT JOIN categories c ON t.category_id = c.id 
-               LEFT JOIN accounts a ON t.account_id = a.id 
-               LEFT JOIN accounts a2 ON t.to_account_id = a2.id 
+               LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id 
+               LEFT JOIN accounts a ON t.account_id = a.id AND a.user_id=t.user_id 
+               LEFT JOIN accounts a2 ON t.to_account_id = a2.id AND a2.user_id=t.user_id 
                WHERE t.user_id = $1`;
     const params = [req.userId];
     sql=appendDateRange(sql,params,{month,startDate,endDate});
@@ -42,8 +42,9 @@ router.get('/', async (req, res) => {
       params.push(category_id);
     }
     if (type) {
-      sql += ` AND t.type = $${idx++}`;
-      params.push(type);
+      if(type==='expense')sql+=` AND ${expenseSql()}`;
+      else if(type==='savings')sql+=` AND ${legacyAllocationSql()}`;
+      else {sql += ` AND t.type = $${idx++}`;params.push(type);}
     }
     if (search) {
       sql += ` AND t.note ILIKE $${idx}`;
@@ -69,9 +70,9 @@ router.get('/', async (req, res) => {
 router.get('/recurring', async (req, res) => {
   try {
     const result = await query(
-      `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name
-       FROM transactions t LEFT JOIN categories c ON t.category_id = c.id
-       LEFT JOIN accounts a ON t.account_id = a.id LEFT JOIN accounts a2 ON t.to_account_id = a2.id
+      `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name, ${investmentDirectionSql} AS investment_direction
+       FROM transactions t LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id
+       LEFT JOIN accounts a ON t.account_id = a.id AND a.user_id=t.user_id LEFT JOIN accounts a2 ON t.to_account_id = a2.id AND a2.user_id=t.user_id
        WHERE t.user_id = $1 AND t.is_recurring = true ORDER BY t.date DESC`, [req.userId]);
     res.json(result.rows.map(mapTransactionRow));
   } catch (err) {
@@ -117,11 +118,11 @@ router.delete('/:id/recurrence', async (req, res) => {
 // Get single transaction
 router.get('/:id', async (req, res) => {
   try {
-    const sql = `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name 
+    const sql = `SELECT t.*, c.name as category_name, a.name as account_name, a2.name as to_account_name, ${investmentDirectionSql} AS investment_direction 
                  FROM transactions t 
-                 LEFT JOIN categories c ON t.category_id = c.id 
-                 LEFT JOIN accounts a ON t.account_id = a.id 
-                 LEFT JOIN accounts a2 ON t.to_account_id = a2.id 
+                 LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id 
+                 LEFT JOIN accounts a ON t.account_id = a.id AND a.user_id=t.user_id 
+                 LEFT JOIN accounts a2 ON t.to_account_id = a2.id AND a2.user_id=t.user_id 
                  WHERE t.id = $1 AND t.user_id = $2`;
     const result = await query(sql, [req.params.id, req.userId]);
     if (result.rows.length === 0) return res.status(404).json({ error: "Transaction not found" });
@@ -144,8 +145,9 @@ function buildTransaction(body, old = {}) {
   }
   if (Object.hasOwn(body, 'subcategoryId')) t.subcategory_id = body.subcategoryId;
   if (!t.type) t.type = 'expense';
-  // API presents investment/savings expenses as savings; persist the canonical type.
-  if (t.type === 'savings') t.type = 'expense';
+  // Existing explicit savings entries can be converted to a transfer, not created anew.
+  if (t.type === 'savings' && old.type!=='savings') throw Error('Use a transfer for savings or investments');
+  if(old.type==='savings' && t.type==='expense' && t.category_id===old.category_id && t.subcategory_id===old.subcategory_id)t.type='savings';
   t.is_recurring = t.is_recurring === true;
   t.auto_create = t.auto_create !== false;
   if (t.type === 'transfer') { t.category_id = null; t.subcategory_id = null; }
@@ -154,7 +156,7 @@ function buildTransaction(body, old = {}) {
   t.repeat_interval = t.repeat_interval ?? 1;
   t.payment_method=t.payment_method===''?null:t.payment_method??null;
   if(!validPaymentMethod(t.payment_method))throw Error('Invalid payment method');
-  validateTransaction(t);
+  validateTransaction(t.type==='savings'?{...t,type:'expense'}:t);
   t.date = new Date(t.date).toISOString();
   if (t.is_recurring) {
     if (t.repeat_end_type === 'on_date') t.repeat_end_date = new Date(t.repeat_end_date).toISOString();
@@ -190,16 +192,23 @@ async function validateReferences(t, userId, old = {}) {
     !(old.account_id===t.account_id && old.payment_method===t.payment_method))
     throw Error('Enable this payment method on the selected account first');
   if (t.type === 'transfer') return;
+  if(isLegacyAllocation(t)&&!(isLegacyAllocation(old)&&old.category_id===t.category_id&&old.subcategory_id===t.subcategory_id))
+    throw Error('Use Transfer to move money to your savings or investment account');
+  // Ambiguous top-level built-in investment purchases need a real destination.
+  if(t.type==='expense'&&t.category_id==='invest'&&!COST_SUBCATEGORIES.includes(t.subcategory_id)&&!(old.category_id==='invest'&&old.subcategory_id===t.subcategory_id))
+    throw Error('Choose an expense subcategory or use Transfer for an investment');
+  if(t.category_id==='invest'&&t.subcategory_id==='iv12'&&t.type==='expense')return;
+  const categoryType=t.type==='savings'?'expense':t.type;
   const catalog = await getCategoryCatalog(userId);
   const local = catalog.find(c => c.id === t.category_id);
   if (local) {
-    if (local.type !== t.type) throw new Error('Invalid category for this transaction type');
+    if (local.type !== categoryType) throw new Error('Invalid category for this transaction type');
     if (t.subcategory_id && !local.subs?.some(sub => sub.id === t.subcategory_id)) throw new Error('Invalid subcategory');
     return;
   }
   // Existing database-backed categories also remain supported.
   const category = await query('SELECT id, type, parent_id FROM categories WHERE user_id = $1 AND id = $2', [userId, t.category_id]);
-  if (!category.rowCount || category.rows[0].type !== t.type || category.rows[0].parent_id)
+  if (!category.rowCount || category.rows[0].type !== categoryType || category.rows[0].parent_id)
     throw new Error('Invalid category for this transaction type');
   if (t.subcategory_id) {
     const sub = await query('SELECT id FROM categories WHERE user_id = $1 AND id = $2 AND parent_id = $3', [userId, t.subcategory_id, t.category_id]);
