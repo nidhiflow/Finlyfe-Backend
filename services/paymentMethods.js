@@ -7,3 +7,5 @@ export function validPaymentMethod(value) {
 export function validPaymentModes(value) {
   return value==null || (Array.isArray(value) && value.length<=PAYMENT_METHODS.length && new Set(value).size===value.length && value.every(m=>PAYMENT_METHODS.includes(m)));
 }
+
+export const isStandardPaymentMethod = method => ['upi','netbanking','cheque','cash'].includes(method);

@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {pool,query} from '../db/index.js';
 import {getEntitlement} from '../services/tier.js';
 import {validDay,appendDateRange} from '../services/financialCalendar.js';
-import {validPaymentMethod} from '../services/paymentMethods.js';
+import {validPaymentMethod,isStandardPaymentMethod} from '../services/paymentMethods.js';
 import {loanDetails,loanProjection,amount,roundMoney,financialDay,dayInstant,fundingAccount,lastRepayment} from '../services/loanTracking.js';
 import express from 'express';
 import {authenticateToken} from '../middleware/auth.js';
@@ -19,7 +19,7 @@ async function getLoan(client,u,id){
 async function selectFunding(client,u,id,method){
   const a=(await client.query('SELECT * FROM accounts WHERE user_id=$1 AND id=$2 FOR UPDATE',[u,id])).rows[0];
   if(!fundingAccount(a))throw fail('Select an actual bank or cash account');
-  if(!validPaymentMethod(method)||(method&&Array.isArray(a.payment_modes)&&!a.payment_modes.includes(method)))throw fail('Payment method is not enabled for this account');
+  if(!validPaymentMethod(method)||(method&&!isStandardPaymentMethod(method)&&Array.isArray(a.payment_modes)&&!a.payment_modes.includes(method)))throw fail('Payment method is not enabled for this account');
   return a;
 }
 async function post(client,{id,u,loanId,event,from,to=null,amount,date,method=null}){
@@ -60,7 +60,7 @@ router.post('/',async(req,res)=>{
     await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.userId]);
     const existing=(await client.query('SELECT * FROM accounts WHERE id=$1 AND user_id=$2',[loanId,req.userId])).rows[0];
     if(existing){
-      for(const k of Object.keys(d))if(k!=='closedAt'&&existing.loan_details[k]!==d[k])throw fail('This request was already used for another loan',409);
+      for(const k of Object.keys(d))if(k!=='closedAt'&&(k==='receivedDate'?(existing.loan_details[k]??existing.loan_details.startDate):existing.loan_details[k])!==d[k])throw fail('This request was already used for another loan',409);
       if(existing.name!==name||existing.bank_name!==bank)throw fail('This request was already used for another loan',409);
       const {projection}=await getLoan(client,req.userId,loanId);await client.query('COMMIT');return res.json(projection);
     }

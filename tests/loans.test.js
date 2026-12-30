@@ -16,3 +16,13 @@ test('invalid rate, dates, amount and reference cannot become loan metadata',()=
   const base={principal:500000,mode:'new',annualRate:9.7,startDate:'2025-01-01',fundingId:'bank',reference:'8008'};
   for(const override of [{principal:-1},{principal:0},{annualRate:-1},{annualRate:101},{reference:'1234567890'},{startDate:'2025-02-30'},{dueDate:'2024-01-01'}])assert.throws(()=>loanDetails({...base,...override},'2026-01-01'));
 });
+test('already-recorded loans preserve their original received date without accruing before tracking begins',()=>{
+  const base={principal:500000,opening:400000,mode:'existing',annualRate:9.7,receivedDate:'2025-01-01',startDate:'2026-01-01',dueDate:'2025-12-31'};
+  const d=loanDetails(base,'2026-01-01');
+  assert.equal(d.receivedDate,'2025-01-01');
+  const result=loanProjection({id:'loan',loan_details:d},[],'2026-01-01');
+  assert.equal(result.outstanding,400000);assert.equal(result.estimatedInterest,0);assert.equal(result.status,'overdue');
+  assert.throws(()=>loanDetails({...base,receivedDate:'2026-01-02'},'2026-01-01'));
+  assert.throws(()=>loanDetails({...base,mode:'new'},'2026-01-01'));
+  assert.throws(()=>loanDetails({...base,dueDate:'2024-12-31'},'2026-01-01'));
+});

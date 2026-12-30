@@ -229,6 +229,18 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal((await m('/accounts')).body.find(x=>x.id==='legacy-wallet').balance,0);
     assert.equal((await m('/accounts')).body.find(x=>x.id===a).balance,41500);
     assert.equal((await m('/stats/summary?month=2026-02')).body.expense,4500);
+    // All four new-entry methods work across income, expense and transfer,
+    // even for an account whose old preferences allowed only net banking.
+    for(const method of ['upi','netbanking','cheque','cash']){
+      for(const type of ['income','expense','transfer']){
+        const payload=type==='transfer'?{type,amount:1,date:entry.date,account_id:a,to_account_id:d,payment_method:method}:
+          {...entry,type,amount:1,payment_method:method,...(type==='income'?{category_id:'i-salary',subcategory_id:null}:{})};
+        const created=await m('/transactions','POST',payload);
+        assert.equal(created.status,201,JSON.stringify(created.body));
+        assert.equal(created.body.payment_method,method);
+        assert.equal((await m('/transactions/'+created.body.id,'DELETE')).status,200);
+      }
+    }
     const goal=await m('/goals','POST',{name:'Trip',target_amount:10000,target_date:'2028-02-29'});assert.equal(goal.status,201,JSON.stringify(goal.body));assert.equal(goal.body.target_date,'2028-02-29');
     for(const invalid of ['2027-02-29','2026-02-31','31/12/2027','2027-12-31T00:00:00Z'])assert.equal((await m('/goals','POST',{name:'Invalid',target_amount:10000,target_date:invalid})).status,400);
     assert.equal((await m('/goals/'+goal.body.id,'PUT',{target_date:''})).body.target_date,null);

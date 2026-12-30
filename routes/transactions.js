@@ -3,7 +3,7 @@ import express from 'express';
 import { randomUUID, createHash } from 'node:crypto';
 import { computeNextDue, isOccurrenceAllowed, normalizeEndType, nextAfterPause, validateSchedule } from '../services/recurrence.js';
 import { appendDateRange } from '../services/financialCalendar.js';
-import { validPaymentMethod, isLegacyDigitalAccount } from '../services/paymentMethods.js';
+import { validPaymentMethod, isLegacyDigitalAccount, isStandardPaymentMethod } from '../services/paymentMethods.js';
 import { validateTransaction } from '../services/transactionValidation.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
 import { query, pool, isSavings } from '../db/index.js';
@@ -186,7 +186,7 @@ async function validateReferences(t, userId, old = {}) {
   if((isLegacyDigitalAccount(source?.type)&&old.account_id!==source.id)||
     (isLegacyDigitalAccount(destination?.type)&&old.to_account_id!==destination.id))
     throw Error('Choose the actual bank account for new entries. Existing digital-account history is preserved.');
-  if(t.payment_method && Array.isArray(source?.payment_modes) && !source.payment_modes.includes(t.payment_method) &&
+  if(t.payment_method && !isStandardPaymentMethod(t.payment_method) && Array.isArray(source?.payment_modes) && !source.payment_modes.includes(t.payment_method) &&
     !(old.account_id===t.account_id && old.payment_method===t.payment_method))
     throw Error('Enable this payment method on the selected account first');
   if (t.type === 'transfer') return;

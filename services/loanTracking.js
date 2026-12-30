@@ -20,13 +20,15 @@ export function loanDetails(input,today=financialDay()){
   const annualRate=input.annualRate==null||input.annualRate===''?null:amount(input.annualRate,true);
   if(annualRate!==null&&annualRate>100)throw Error('Annual interest rate must be between 0 and 100%');
   const {startDate,dueDate}=input;
+  const receivedDate=input.receivedDate??startDate;
   if(!validDay(startDate)||startDate>today)throw Error('Select today or an earlier loan tracking date');
-  if(dueDate!=null&&dueDate!==''&&(!validDay(dueDate)||dueDate<startDate))throw Error('Maturity must be on or after the start date');
+  if(!validDay(receivedDate)||receivedDate>startDate||(mode==='new'&&receivedDate!==startDate))throw Error('Loan received date must be on or before tracking start');
+  if(dueDate!=null&&dueDate!==''&&(!validDay(dueDate)||dueDate<receivedDate))throw Error('Maturity must be on or after the received date');
   const reference=String(input.reference??'').trim();
   if(reference&&!/^[A-Za-z0-9]{1,4}$/.test(reference))throw Error('Enter only the last four characters of the loan reference');
   const kind=input.kind??'Other';
   if(!['Gold','Home','Car','Personal','Education','Business','Other'].includes(kind))throw Error('Select a loan type');
-  return {principal,opening,mode,annualRate,startDate,dueDate:dueDate||null,reference,kind,closedAt:null,fundingId:mode==='new'?input.fundingId:null};
+  return {principal,opening,mode,annualRate,receivedDate,startDate,dueDate:dueDate||null,reference,kind,closedAt:null,fundingId:mode==='new'?input.fundingId:null};
 }
 export function lastRepayment(events){
   const candidates=events.filter(e=>['principal','interest'].includes(e.loan_event)).sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)||b.id.localeCompare(a.id));
@@ -65,7 +67,7 @@ export function validateLoanSnapshot(accounts,transactions){
     const d=loanDetails(a.loan_details);
     const details=a.loan_details;
     if(details.corrections!=null&&(!Array.isArray(details.corrections)||details.corrections.some(c=>!c||typeof c.request!=='string'||!/^([a-f0-9]{64})$/.test(c.request)||!validDay(c.correctedAt))))throw Error('Invalid loan correction history');
-    for(const key of Object.keys(d))if(key!=='closedAt'&&details[key]!==d[key])throw Error('Invalid loan details in backup');
+    for(const key of Object.keys(d))if(key!=='closedAt'&&!(key==='receivedDate'&&details[key]==null)&&details[key]!==d[key])throw Error('Invalid loan details in backup');
     if(Number(a.balance)!==(d.mode==='existing'?-d.opening:0))throw Error('Loan opening balance does not match details');
     const events=transactions.filter(t=>t.loan_account_id===a.id);
     const disb=events.filter(t=>t.loan_event==='disbursement');
