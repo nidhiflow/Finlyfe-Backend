@@ -1,0 +1,1998 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Finly API",
+    "version": "1.0.0",
+    "description": "Generated route inventory. Auth, request and response contracts must be read from the linked source and tests; this is not a fully typed SDK specification."
+  },
+  "servers": [
+    {
+      "url": "https://api.nidhiflow.in"
+    }
+  ],
+  "paths": {
+    "/api/accounts": {
+      "get": {
+        "tags": [
+          "accounts"
+        ],
+        "operationId": "get_accounts",
+        "summary": "GET /api/accounts",
+        "description": "Source: routes/accounts.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/accounts.js"
+      },
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "operationId": "post_accounts",
+        "summary": "POST /api/accounts",
+        "description": "Source: routes/accounts.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/accounts.js"
+      }
+    },
+    "/api/accounts/{id}": {
+      "delete": {
+        "tags": [
+          "accounts"
+        ],
+        "operationId": "delete_accounts_id",
+        "summary": "DELETE /api/accounts/{id}",
+        "description": "Source: routes/accounts.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/accounts.js"
+      },
+      "put": {
+        "tags": [
+          "accounts"
+        ],
+        "operationId": "put_accounts_id",
+        "summary": "PUT /api/accounts/{id}",
+        "description": "Source: routes/accounts.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/accounts.js"
+      }
+    },
+    "/api/accounts/reconcile": {
+      "post": {
+        "tags": [
+          "accounts"
+        ],
+        "operationId": "post_accounts_reconcile",
+        "summary": "POST /api/accounts/reconcile",
+        "description": "Source: routes/accounts.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/accounts.js"
+      }
+    },
+    "/api/admin/analytics": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_analytics",
+        "summary": "GET /api/admin/analytics",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/audit": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_audit",
+        "summary": "GET /api/admin/audit",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/dashboard": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_dashboard",
+        "summary": "GET /api/admin/dashboard",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/payments": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_payments",
+        "summary": "GET /api/admin/payments",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/stats": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_stats",
+        "summary": "GET /api/admin/stats",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/support": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_support",
+        "summary": "GET /api/admin/support",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "post_admin_support",
+        "summary": "POST /api/admin/support",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/support/{id}": {
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "patch_admin_support_id",
+        "summary": "PATCH /api/admin/support/{id}",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/support/all": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_support_all",
+        "summary": "GET /api/admin/support/all",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/track": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "post_admin_track",
+        "summary": "POST /api/admin/track",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "get_admin_users",
+        "summary": "GET /api/admin/users",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/users/{id}/reset": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "post_admin_users_id_reset",
+        "summary": "POST /api/admin/users/{id}/reset",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/admin/users/{id}/tier": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "operationId": "put_admin_users_id_tier",
+        "summary": "PUT /api/admin/users/{id}/tier",
+        "description": "Source: routes/admin.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/admin.js"
+      }
+    },
+    "/api/ai/budget-suggestions": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "get_ai_budget_suggestions",
+        "summary": "GET /api/ai/budget-suggestions",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/ai/chart-summary": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "get_ai_chart_summary",
+        "summary": "GET /api/ai/chart-summary",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/ai/chat": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "post_ai_chat",
+        "summary": "POST /api/ai/chat",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/ai/chat-history": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "get_ai_chat_history",
+        "summary": "GET /api/ai/chat-history",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/ai/clear-chat": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "post_ai_clear_chat",
+        "summary": "POST /api/ai/clear-chat",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/ai/insights": {
+      "get": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "get_ai_insights",
+        "summary": "GET /api/ai/insights",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/ai/scan-receipt": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "operationId": "post_ai_scan_receipt",
+        "summary": "POST /api/ai/scan-receipt",
+        "description": "Source: routes/ai.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/ai.js"
+      }
+    },
+    "/api/auth/account": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "delete_auth_account",
+        "summary": "DELETE /api/auth/account",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/forgot-password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_forgot_password",
+        "summary": "POST /api/auth/forgot-password",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/google": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_google",
+        "summary": "POST /api/auth/google",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_login",
+        "summary": "POST /api/auth/login",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "get_auth_me",
+        "summary": "GET /api/auth/me",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/password": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "put_auth_password",
+        "summary": "PUT /api/auth/password",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/profile": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "put_auth_profile",
+        "summary": "PUT /api/auth/profile",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/resend-otp": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_resend_otp",
+        "summary": "POST /api/auth/resend-otp",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_reset_password",
+        "summary": "POST /api/auth/reset-password",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/signup": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_signup",
+        "summary": "POST /api/auth/signup",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/upgrade-subscription": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_upgrade_subscription",
+        "summary": "POST /api/auth/upgrade-subscription",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/verify-login-otp": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_verify_login_otp",
+        "summary": "POST /api/auth/verify-login-otp",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/auth/verify-otp": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "post_auth_verify_otp",
+        "summary": "POST /api/auth/verify-otp",
+        "description": "Source: routes/auth.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/auth.js"
+      }
+    },
+    "/api/backup/google/callback": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "get_backup_google_callback",
+        "summary": "GET /api/backup/google/callback",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/backup/google/connect": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "get_backup_google_connect",
+        "summary": "GET /api/backup/google/connect",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      },
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "post_backup_google_connect",
+        "summary": "POST /api/backup/google/connect",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/backup/google/disconnect": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "post_backup_google_disconnect",
+        "summary": "POST /api/backup/google/disconnect",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/backup/google/files": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "get_backup_google_files",
+        "summary": "GET /api/backup/google/files",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/backup/google/files/{id}": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "get_backup_google_files_id",
+        "summary": "GET /api/backup/google/files/{id}",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/backup/google/run-now": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "post_backup_google_run_now",
+        "summary": "POST /api/backup/google/run-now",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/backup/google/status": {
+      "get": {
+        "tags": [
+          "backup"
+        ],
+        "operationId": "get_backup_google_status",
+        "summary": "GET /api/backup/google/status",
+        "description": "Source: routes/backup.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/backup.js"
+      }
+    },
+    "/api/budgets": {
+      "get": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "get_budgets",
+        "summary": "GET /api/budgets",
+        "description": "Source: routes/budgets.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/budgets.js"
+      },
+      "post": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "post_budgets",
+        "summary": "POST /api/budgets",
+        "description": "Source: routes/budgets.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/budgets.js"
+      }
+    },
+    "/api/budgets/{id}": {
+      "delete": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "delete_budgets_id",
+        "summary": "DELETE /api/budgets/{id}",
+        "description": "Source: routes/budgets.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/budgets.js"
+      },
+      "put": {
+        "tags": [
+          "budgets"
+        ],
+        "operationId": "put_budgets_id",
+        "summary": "PUT /api/budgets/{id}",
+        "description": "Source: routes/budgets.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/budgets.js"
+      }
+    },
+    "/api/categories": {
+      "get": {
+        "tags": [
+          "categories"
+        ],
+        "operationId": "get_categories",
+        "summary": "GET /api/categories",
+        "description": "Source: routes/categories.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/categories.js"
+      },
+      "post": {
+        "tags": [
+          "categories"
+        ],
+        "operationId": "post_categories",
+        "summary": "POST /api/categories",
+        "description": "Source: routes/categories.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/categories.js"
+      }
+    },
+    "/api/categories/{id}": {
+      "delete": {
+        "tags": [
+          "categories"
+        ],
+        "operationId": "delete_categories_id",
+        "summary": "DELETE /api/categories/{id}",
+        "description": "Source: routes/categories.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/categories.js"
+      },
+      "put": {
+        "tags": [
+          "categories"
+        ],
+        "operationId": "put_categories_id",
+        "summary": "PUT /api/categories/{id}",
+        "description": "Source: routes/categories.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/categories.js"
+      }
+    },
+    "/api/coupons/redeem": {
+      "post": {
+        "tags": [
+          "coupons"
+        ],
+        "operationId": "post_coupons_redeem",
+        "summary": "POST /api/coupons/redeem",
+        "description": "Source: routes/coupons.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/coupons.js"
+      }
+    },
+    "/api/coupons/status": {
+      "get": {
+        "tags": [
+          "coupons"
+        ],
+        "operationId": "get_coupons_status",
+        "summary": "GET /api/coupons/status",
+        "description": "Source: routes/coupons.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/coupons.js"
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "operationId": "get_health",
+        "summary": "GET /api/health",
+        "description": "Source: index.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "index.js"
+      }
+    },
+    "/api/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "passkeys"
+        ],
+        "operationId": "delete_passkeys_id",
+        "summary": "DELETE /api/passkeys/{id}",
+        "description": "Source: routes/passkeys.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/passkeys.js"
+      }
+    },
+    "/api/passkeys/authenticate/options": {
+      "post": {
+        "tags": [
+          "passkeys"
+        ],
+        "operationId": "post_passkeys_authenticate_options",
+        "summary": "POST /api/passkeys/authenticate/options",
+        "description": "Source: routes/passkeys.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/passkeys.js"
+      }
+    },
+    "/api/passkeys/authenticate/verify": {
+      "post": {
+        "tags": [
+          "passkeys"
+        ],
+        "operationId": "post_passkeys_authenticate_verify",
+        "summary": "POST /api/passkeys/authenticate/verify",
+        "description": "Source: routes/passkeys.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/passkeys.js"
+      }
+    },
+    "/api/passkeys/register/options": {
+      "post": {
+        "tags": [
+          "passkeys"
+        ],
+        "operationId": "post_passkeys_register_options",
+        "summary": "POST /api/passkeys/register/options",
+        "description": "Source: routes/passkeys.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/passkeys.js"
+      }
+    },
+    "/api/passkeys/register/verify": {
+      "post": {
+        "tags": [
+          "passkeys"
+        ],
+        "operationId": "post_passkeys_register_verify",
+        "summary": "POST /api/passkeys/register/verify",
+        "description": "Source: routes/passkeys.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/passkeys.js"
+      }
+    },
+    "/api/payments/create-order": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "post_payments_create_order",
+        "summary": "POST /api/payments/create-order",
+        "description": "Source: routes/payments.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/payments.js"
+      }
+    },
+    "/api/payments/create-qr": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "post_payments_create_qr",
+        "summary": "POST /api/payments/create-qr",
+        "description": "Source: routes/payments.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/payments.js"
+      }
+    },
+    "/api/payments/qr-status/{qr_code_id}": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "get_payments_qr_status_qr_code_id",
+        "summary": "GET /api/payments/qr-status/{qr_code_id}",
+        "description": "Source: routes/payments.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "qr_code_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/payments.js"
+      }
+    },
+    "/api/payments/status": {
+      "get": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "get_payments_status",
+        "summary": "GET /api/payments/status",
+        "description": "Source: routes/payments.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/payments.js"
+      }
+    },
+    "/api/payments/verify-payment": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "post_payments_verify_payment",
+        "summary": "POST /api/payments/verify-payment",
+        "description": "Source: routes/payments.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/payments.js"
+      }
+    },
+    "/api/payments/webhook": {
+      "post": {
+        "tags": [
+          "payments"
+        ],
+        "operationId": "post_payments_webhook",
+        "summary": "POST /api/payments/webhook",
+        "description": "Source: routes/payments.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/payments.js"
+      }
+    },
+    "/api/savings-goals": {
+      "get": {
+        "tags": [
+          "savings-goals"
+        ],
+        "operationId": "get_savings_goals",
+        "summary": "GET /api/savings-goals",
+        "description": "Source: routes/savings-goals.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/savings-goals.js"
+      },
+      "post": {
+        "tags": [
+          "savings-goals"
+        ],
+        "operationId": "post_savings_goals",
+        "summary": "POST /api/savings-goals",
+        "description": "Source: routes/savings-goals.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/savings-goals.js"
+      }
+    },
+    "/api/savings-goals/{id}": {
+      "delete": {
+        "tags": [
+          "savings-goals"
+        ],
+        "operationId": "delete_savings_goals_id",
+        "summary": "DELETE /api/savings-goals/{id}",
+        "description": "Source: routes/savings-goals.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/savings-goals.js"
+      },
+      "put": {
+        "tags": [
+          "savings-goals"
+        ],
+        "operationId": "put_savings_goals_id",
+        "summary": "PUT /api/savings-goals/{id}",
+        "description": "Source: routes/savings-goals.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/savings-goals.js"
+      }
+    },
+    "/api/savings-goals/{id}/record": {
+      "post": {
+        "tags": [
+          "savings-goals"
+        ],
+        "operationId": "post_savings_goals_id_record",
+        "summary": "POST /api/savings-goals/{id}/record",
+        "description": "Source: routes/savings-goals.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/savings-goals.js"
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "get_settings",
+        "summary": "GET /api/settings",
+        "description": "Source: routes/settings.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/settings.js"
+      },
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "post_settings",
+        "summary": "POST /api/settings",
+        "description": "Source: routes/settings.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/settings.js"
+      }
+    },
+    "/api/settings/backup": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "get_settings_backup",
+        "summary": "GET /api/settings/backup",
+        "description": "Source: routes/settings.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/settings.js"
+      }
+    },
+    "/api/settings/restore": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "post_settings_restore",
+        "summary": "POST /api/settings/restore",
+        "description": "Source: routes/settings.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/settings.js"
+      }
+    },
+    "/api/settings/restore/preview": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "operationId": "post_settings_restore_preview",
+        "summary": "POST /api/settings/restore/preview",
+        "description": "Source: routes/settings.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/settings.js"
+      }
+    },
+    "/api/stats/category-breakdown": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_stats_category_breakdown",
+        "summary": "GET /api/stats/category-breakdown",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      }
+    },
+    "/api/stats/daily-expenses": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_stats_daily_expenses",
+        "summary": "GET /api/stats/daily-expenses",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      }
+    },
+    "/api/stats/finly-score": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_stats_finly_score",
+        "summary": "GET /api/stats/finly-score",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      }
+    },
+    "/api/stats/monthly-balance": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_stats_monthly_balance",
+        "summary": "GET /api/stats/monthly-balance",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      },
+      "put": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "put_stats_monthly_balance",
+        "summary": "PUT /api/stats/monthly-balance",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      }
+    },
+    "/api/stats/notifications": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_stats_notifications",
+        "summary": "GET /api/stats/notifications",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      }
+    },
+    "/api/stats/summary": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "operationId": "get_stats_summary",
+        "summary": "GET /api/stats/summary",
+        "description": "Source: routes/stats.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/stats.js"
+      }
+    },
+    "/api/transactions": {
+      "get": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "get_transactions",
+        "summary": "GET /api/transactions",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      },
+      "post": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "post_transactions",
+        "summary": "POST /api/transactions",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      }
+    },
+    "/api/transactions/{id}": {
+      "delete": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "delete_transactions_id",
+        "summary": "DELETE /api/transactions/{id}",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      },
+      "get": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "get_transactions_id",
+        "summary": "GET /api/transactions/{id}",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      },
+      "put": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "put_transactions_id",
+        "summary": "PUT /api/transactions/{id}",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      }
+    },
+    "/api/transactions/{id}/recurrence": {
+      "delete": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "delete_transactions_id_recurrence",
+        "summary": "DELETE /api/transactions/{id}/recurrence",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      },
+      "patch": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "patch_transactions_id_recurrence",
+        "summary": "PATCH /api/transactions/{id}/recurrence",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      }
+    },
+    "/api/transactions/{id}/undo": {
+      "post": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "post_transactions_id_undo",
+        "summary": "POST /api/transactions/{id}/undo",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      }
+    },
+    "/api/transactions/batch": {
+      "post": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "post_transactions_batch",
+        "summary": "POST /api/transactions/batch",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      }
+    },
+    "/api/transactions/recurring": {
+      "get": {
+        "tags": [
+          "transactions"
+        ],
+        "operationId": "get_transactions_recurring",
+        "summary": "GET /api/transactions/recurring",
+        "description": "Source: routes/transactions.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/transactions.js"
+      }
+    }
+  }
+}
