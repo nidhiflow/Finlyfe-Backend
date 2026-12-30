@@ -20,13 +20,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: nidhiflow/Finlyfd
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/managed-loan-tracking' && 'feature/managed-loan-tracking' || 'main' }}
           path: frontend
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: nidhiflow/finly-db
-          ref: main
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/managed-loan-tracking' && 'feature/managed-loan-tracking' || 'main' }}
           path: db
           persist-credentials: false
       - uses: actions/setup-node@v4

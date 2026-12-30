@@ -119,7 +119,7 @@ router.post('/reconcile',async(req,res)=>{
  const client=await pool.connect();try{await client.query('BEGIN');await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.userId]);
  const {rows}=await client.query('SELECT * FROM accounts WHERE user_id=$1 AND id=ANY($2::text[]) ORDER BY id FOR UPDATE',[req.userId,[sourceId,targetId]]);
  const src=rows.find(a=>a.id===sourceId),dest=rows.find(a=>a.id===targetId);
- if(!src||!dest||!isLegacyDigitalAccount(src.type)||isLegacyDigitalAccount(dest.type)){await client.query('ROLLBACK');return res.status(400).json({error:'Select your legacy digital account and its actual bank account'});}
+ if(!src||!dest||!isLegacyDigitalAccount(src.type)||isLegacyDigitalAccount(dest.type)||dest.loan_details){await client.query('ROLLBACK');return res.status(400).json({error:'Select your legacy digital account and its actual bank account'});}
  const tx=(await client.query('SELECT id,account_id,to_account_id,type,amount FROM transactions WHERE user_id=$1 AND (account_id=$2 OR to_account_id=$2) ORDER BY id FOR UPDATE',[req.userId,sourceId])).rows;
  const linked=await client.query('SELECT id FROM savings_goals WHERE user_id=$1 AND linked_account=$2',[req.userId,sourceId]);
  if(linked.rows.length||tx.some(t=>t.type==='transfer'&&[t.account_id,t.to_account_id].includes(targetId))||Number(src.balance)!==0){await client.query('ROLLBACK');return res.status(409).json({error:'This account has a nonzero opening balance, linked goal or direct transfer to the target. Review entries individually to avoid double counting.'});}
@@ -137,6 +137,7 @@ router.put('/:id', async (req, res) => {
   try {
     const existing=(await query('SELECT * FROM accounts WHERE id=$1 AND user_id=$2',[id,req.userId])).rows[0];
     if(!existing)return res.status(404).json({error:'Account not found'});
+    if(existing.loan_details)return res.status(409).json({error:'Manage this tracked loan in Loan accounts'});
     const fields=['name','type','icon','color','bank_name','payment_modes','balance'];
     const next={...existing};
     for(const key of fields)if(Object.hasOwn(req.body,key))next[key]=req.body[key];
@@ -150,6 +151,7 @@ router.put('/:id', async (req, res) => {
     const keys=fields.filter(k=>Object.hasOwn(req.body,k)&&!(k==='balance'&&(req.body.balance==null||req.body.balance==='')));
     if(keys.includes('balance')&&!Number.isFinite(Number(next.balance)))return res.status(400).json({error:'Opening balance must be a number'});
     if(!keys.length)return res.json(await getAccountWithBalance(req.userId,id));
+    if(keys.includes('type')&&next.type!==existing.type){const used=(await query('SELECT 1 FROM transactions WHERE user_id=$1 AND loan_event IS NOT NULL AND (account_id=$2 OR to_account_id=$2) LIMIT 1',[req.userId,id])).rowCount;if(used)return res.status(409).json({error:'Account type cannot be changed while it has linked loan entries'});}
     const result=await query(`UPDATE accounts SET ${keys.map((k,i)=>k+'=$'+(i+1)).join(',')} WHERE id=$${keys.length+1} AND user_id=$${keys.length+2} RETURNING *`,[...keys.map(k=>next[k]??null),id,req.userId]);
     if(!result.rows.length)return res.status(404).json({error:'Account not found'});
     const updatedWithBalance = await getAccountWithBalance(req.userId, id);
@@ -165,6 +167,8 @@ router.delete('/:id', async (req, res) => {
   const { force } = req.query;
   try {
     {
+      const tracked=(await query('SELECT loan_details FROM accounts WHERE user_id=$1 AND id=$2',[req.userId,id])).rows[0];
+      if(tracked?.loan_details)return res.status(409).json({error:'Tracked loans cannot be deleted. Close the loan instead.'});
       const txCheck = await query('SELECT count(*) FROM transactions WHERE (account_id = $1 OR to_account_id = $1) AND user_id = $2', [id, req.userId]);
       if (parseInt(txCheck.rows[0].count) > 0) {
         return res.status(409).json({ error: "Account has linked transactions. Move or remove those entries before deleting the account." });

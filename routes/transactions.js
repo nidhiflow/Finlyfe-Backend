@@ -178,8 +178,9 @@ function buildTransaction(body, old = {}) {
 }
 async function validateReferences(t, userId, old = {}) {
   const ids = t.type === 'transfer' ? [t.account_id, t.to_account_id] : [t.account_id];
-  const accounts = await query('SELECT id,type,payment_modes FROM accounts WHERE user_id = $1 AND id = ANY($2::text[])', [userId, ids]);
+  const accounts = await query('SELECT id,type,payment_modes,loan_details FROM accounts WHERE user_id = $1 AND id = ANY($2::text[])', [userId, ids]);
   if (accounts.rowCount !== ids.length) throw new Error('Account not found');
+  if(accounts.rows.some(a=>a.loan_details))throw Error('Use Loan accounts to receive or repay a tracked loan');
   const source=accounts.rows.find(a=>a.id===t.account_id);
   const destination=accounts.rows.find(a=>a.id===t.to_account_id);
   if((isLegacyDigitalAccount(source?.type)&&old.account_id!==source.id)||
@@ -263,6 +264,7 @@ router.put('/:id', async (req, res) => {
       FROM transactions t WHERE t.id = $1 AND t.user_id = $2`, [req.params.id, req.userId]);
     const old = rows[0];
     if (!old) return res.status(404).json({ error: 'Transaction not found' });
+    if(old.loan_event)return res.status(409).json({error:'Loan ledger entries are managed in Loan accounts'});
     let t;
     try { t = buildTransaction(req.body, old); await validateReferences(t, req.userId, old); }
     catch (err) { return res.status(400).json({ error: err.message }); }
@@ -287,7 +289,7 @@ router.post('/:id/undo',async(req,res)=>{
  const client=await pool.connect();try{await client.query('BEGIN');const {rows}=await client.query('SELECT record FROM deleted_transactions WHERE id=$1 AND user_id=$2 AND expires_at>NOW() FOR UPDATE',[req.params.id,req.userId]);const t=rows[0]?.record;
  if(!t){await client.query('ROLLBACK');return res.status(404).json({error:'Undo period expired or entry not found'});}
  const keys=['id','user_id',...fields,'repeat_group_id','repeat_occurrences_current','created_at'];
- const accountIds=[t.account_id,t.to_account_id].filter(Boolean);if(accountIds.length){const a=await client.query('SELECT id FROM accounts WHERE user_id=$1 AND id=ANY($2::text[])',[req.userId,accountIds]);if(a.rows.length!==new Set(accountIds).size){await client.query('ROLLBACK');return res.status(409).json({error:'An original account no longer exists'});}}
+ const accountIds=[t.account_id,t.to_account_id].filter(Boolean);if(accountIds.length){const a=await client.query('SELECT id FROM accounts WHERE user_id=$1 AND loan_details IS NULL AND id=ANY($2::text[])',[req.userId,accountIds]);if(a.rows.length!==new Set(accountIds).size){await client.query('ROLLBACK');return res.status(409).json({error:'An original account no longer exists'});}}
  if(t.is_recurring&&!(await getEntitlement(req.userId,client))?.premium)t.status='paused';
  await client.query(`INSERT INTO transactions(${keys.join(',')}) VALUES(${keys.map((_,i)=>'$'+(i+1)).join(',')})`,keys.map(k=>t[k]??null));
  await client.query('DELETE FROM deleted_transactions WHERE id=$1 AND user_id=$2',[req.params.id,req.userId]);await client.query('COMMIT');res.json({message:'Transaction restored'});
@@ -295,8 +297,8 @@ router.post('/:id/undo',async(req,res)=>{
 });
 router.delete('/:id', async (req, res) => {
  const client=await pool.connect();try{await client.query('BEGIN');
- const result=await client.query('DELETE FROM transactions WHERE id=$1 AND user_id=$2 RETURNING *',[req.params.id,req.userId]);
- if(!result.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Transaction not found'});}
+ const result=await client.query('DELETE FROM transactions WHERE id=$1 AND user_id=$2 AND loan_event IS NULL RETURNING *',[req.params.id,req.userId]);
+ if(!result.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'Transaction not found or managed by Loan accounts'});}
  const {rows}=await client.query("INSERT INTO deleted_transactions(id,user_id,record,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '10 minutes') ON CONFLICT(id) DO UPDATE SET record=EXCLUDED.record,expires_at=EXCLUDED.expires_at RETURNING expires_at",[req.params.id,req.userId,JSON.stringify(result.rows[0])]);
  await client.query('COMMIT');res.json({message:'Transaction deleted',undoAvailableUntil:rows[0].expires_at});
  }catch(e){await client.query('ROLLBACK');res.status(500).json({error:'Could not delete transaction'});}finally{client.release();}

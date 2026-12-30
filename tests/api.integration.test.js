@@ -16,6 +16,7 @@ const {pool} = await import('../db/index.js');
 const {syncSchema} = await import('../db/schema.js');
 const {default:transactions} = await import('../routes/transactions.js');
 const {default:accounts} = await import('../routes/accounts.js');
+const {default:loans} = await import('../routes/loans.js');
 const {default:settings} = await import('../routes/settings.js');
 const {default:stats} = await import('../routes/stats.js');
 const {default:budgets}=await import('../routes/budgets.js');
@@ -45,7 +46,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
   await run("UPDATE users SET subscription_tier='Premium' WHERE id='u'");
   await run("INSERT INTO accounts(id,user_id,name,type,balance) VALUES ('a','u','Primary','bank',0),('b','u','Secondary','bank',0),('v','v','Private','bank',0)");
   const app=express(); app.use(express.json());
-  app.use('/transactions',transactions); app.use('/accounts',accounts); app.use('/stats',stats); app.use('/settings',settings);app.use('/budgets',budgets);app.use('/goals',goals);app.use('/passkeys',passkeys);app.use('/ai',ai);app.use('/mock-ai',mockAI);app.use('/backup',backup);app.use('/payments',payments);app.use('/admin',admin);app.use('/coupons',coupons);app.use('/auth',auth);
+  app.use('/transactions',transactions); app.use('/accounts',accounts); app.use('/loans',loans); app.use('/stats',stats); app.use('/settings',settings);app.use('/budgets',budgets);app.use('/goals',goals);app.use('/passkeys',passkeys);app.use('/ai',ai);app.use('/mock-ai',mockAI);app.use('/backup',backup);app.use('/payments',payments);app.use('/admin',admin);app.use('/coupons',coupons);app.use('/auth',auth);
   const server=app.listen(0,'127.0.0.1'); await new Promise(resolve=>server.once('listening',resolve));
   t.after(async()=>{ await new Promise(resolve=>server.close(resolve)); await db.close(); await pool.end(); });
   const url='http://127.0.0.1:'+server.address().port;
@@ -54,6 +55,53 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     const response=await fetch(url+path,{method,headers:{'Content-Type':'application/json',...(authenticated?{Authorization:'Bearer '+token}:{}),...extraHeaders},...(body?{body:JSON.stringify(body)}:{})});
     return {status:response.status,body:await response.json()};
   };
+  await t.test('managed loans: funding, principal, interest, reminders, ownership, idempotency, backups and closure',async()=>{
+    const {financialDay}=await import('../services/loanTracking.js');
+    const today=financialDay(),start='2025-01-01';
+    await run("INSERT INTO users(id,name,email,password,subscription_tier) VALUES('loan-owner','Loan Test','loan@example.invalid','x','Premium')");
+    await run("INSERT INTO accounts(id,user_id,name,type,balance,payment_modes) VALUES('bank-loan-test','loan-owner','Bank','savings',10000,ARRAY['upi','netbanking'])");
+    const headers={Authorization:'Bearer '+jwt.sign({id:'loan-owner'},process.env.JWT_SECRET,{expiresIn:'1h'})};
+    const c=(path,method='GET',body)=>call(path,method,body,true,headers);
+    const create={request_id:'new-loan-test-001',name:'SBI Gold Loan',bankName:'SBI',kind:'Gold',reference:'1234',mode:'new',principal:300000,annualRate:10,startDate:start,dueDate:'2026-01-01',fundingId:'bank-loan-test'};
+    const first=await c('/loans','POST',create);assert.equal(first.status,201,JSON.stringify(first.body));const id=first.body.id;
+    assert.equal(first.body.outstanding,300000);assert.equal(first.body.status,'overdue');
+    assert.equal((await c('/loans','POST',create)).status,200);
+    assert.equal((await c('/loans','POST',{...create,principal:1})).status,409);
+    const bank=()=>c('/accounts').then(r=>r.body.find(a=>a.id==='bank-loan-test').balance);
+    const debt=()=>c('/accounts').then(r=>r.body.find(a=>a.id===id).balance);
+    assert.equal(await bank(),310000);assert.equal(await debt(),-300000);
+    assert.equal((await call('/loans')).body.length,0);
+    assert.equal((await call('/loans/'+encodeURIComponent(id)+'/repay','POST',{request_id:'other-owner-001',date:today,principal:1,fundingId:'a'})).status,404);
+    const payment={request_id:'loan-payment-test-001',date:'2025-07-01',principal:100000,interest:5000,fundingId:'bank-loan-test',payment_method:'upi'};
+    const paid=await c('/loans/'+encodeURIComponent(id)+'/repay','POST',payment);assert.equal(paid.status,201,JSON.stringify(paid.body));assert.equal(paid.body.outstanding,200000);assert.equal(paid.body.principalPaid,100000);assert.equal(paid.body.interestPaid,5000);
+    assert.equal(await bank(),205000);assert.equal(await debt(),-200000);
+    assert.equal((await c('/loans/'+encodeURIComponent(id)+'/repay','POST',payment)).status,200);assert.equal(await bank(),205000);
+    assert.equal((await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{...payment,request_id:'overpay-test-001',principal:200001})).status,400);
+    assert.equal((await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{...payment,request_id:'close-test-001',settled:true})).status,400);
+    assert.equal((await c('/loans/cash-flow?startDate=2025-01-01&endDate=2025-12-31')).body.proceeds,300000);
+    assert.deepEqual((await c('/stats/summary?startDate=2025-01-01&endDate=2025-12-31')).body,{income:0,expense:5000,balance:-5000,savings:0});
+    const txs=(await c('/transactions')).body;assert.equal(txs.length,3);
+    assert.equal((await c('/transactions/'+encodeURIComponent(txs[0].id),'DELETE')).status,409);
+    assert.equal((await c('/transactions/'+encodeURIComponent(txs[0].id),'PUT',{amount:100})).status,409);
+    assert.equal((await c('/accounts/'+encodeURIComponent(id),'PUT',{balance:0})).status,409);
+    assert.equal((await c('/accounts/'+encodeURIComponent(id),'DELETE')).status,409);
+    assert.equal((await c('/transactions','POST',{type:'transfer',amount:100,date:dayInstantForTest(today),account_id:'bank-loan-test',to_account_id:id})).status,400);
+    const snapshot=(await c('/settings/backup')).body;assert.equal(snapshot.accounts.find(a=>a.id===id).loan_details.principal,300000);
+    assert.equal((await c('/settings/restore/preview','POST',{backup:snapshot})).status,200);
+    const broken=structuredClone(snapshot);broken.transactions=broken.transactions.filter(t=>t.loan_event!=='disbursement');
+    assert.equal((await c('/settings/restore/preview','POST',{backup:broken})).status,400);
+    const close=await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{request_id:'loan-final-pay-001',date:today,principal:200000,interest:5000,fundingId:'bank-loan-test',payment_method:'upi',settled:true});
+    assert.equal(close.status,201,JSON.stringify(close.body));assert.equal(close.body.status,'closed');assert.equal(close.body.outstanding,0);assert.equal(await bank(),0);assert.equal(await debt(),0);
+    const correct=await c('/loans/'+encodeURIComponent(id)+'/correct-last','POST',{confirm:true,request:close.body.lastRepayment.request});
+    assert.equal(correct.status,200,JSON.stringify(correct.body));assert.equal(correct.body.outstanding,200000);assert.equal(await bank(),205000);assert.equal(await debt(),-200000);
+    assert.equal((await c('/loans/'+encodeURIComponent(id)+'/correct-last','POST',{confirm:true,request:close.body.lastRepayment.request})).status,200);
+    assert.equal((await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{request_id:'loan-final-pay-001',date:today,principal:200000,interest:5000,fundingId:'bank-loan-test',payment_method:'upi',settled:true})).status,409);
+    const closedAgain=await c('/loans/'+encodeURIComponent(id)+'/repay','POST',{request_id:'loan-final-pay-002',date:today,principal:200000,interest:5000,fundingId:'bank-loan-test',payment_method:'upi',settled:true});
+    assert.equal(closedAgain.status,201);assert.equal(closedAgain.body.status,'closed');assert.equal(await bank(),0);
+    const existing=await c('/loans','POST',{...create,request_id:'existing-loan-test-001',name:'Canara Gold Loan',bankName:'Canara',mode:'existing',principal:500000,opening:250000,startDate:today,dueDate:null,annualRate:9.7});
+    assert.equal(existing.status,201,JSON.stringify(existing.body));assert.equal(existing.body.outstanding,250000);assert.equal(existing.body.principalPaid,250000);assert.equal(await bank(),0);
+    assert.equal((await c('/settings/restore','POST',{backup:snapshot})).status,200);assert.equal(await bank(),205000);assert.equal(await debt(),-200000);
+  });
   await t.test('account deletion requires a fresh code; password change revokes old session',async()=>{
     const bcrypt=(await import('bcryptjs')).default;
     const password=bcrypt.hashSync('test-old-password',10);
@@ -73,6 +121,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal((await call('/auth/account','DELETE',{code:'123456'},true,fresh)).status,200);
     assert.equal((await call('/auth/me','GET',null,true,fresh)).status,401);
   });
+  function dayInstantForTest(day){return new Date(day+'T00:00:00+05:30').toISOString();}
   const date='2026-02-28T18:00:00Z';
   const base={date,account_id:'a',type:'expense',category_id:'food',subcategory_id:'fd1',amount:200};
   await t.test('monthly carry-forward reconciles each account without creating money or altering reports',async()=>{

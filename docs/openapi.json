@@ -1197,6 +1197,119 @@
         "x-source-file": "index.js"
       }
     },
+    "/api/loans": {
+      "get": {
+        "tags": [
+          "loans"
+        ],
+        "operationId": "get_loans",
+        "summary": "GET /api/loans",
+        "description": "Source: routes/loans.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/loans.js"
+      },
+      "post": {
+        "tags": [
+          "loans"
+        ],
+        "operationId": "post_loans",
+        "summary": "POST /api/loans",
+        "description": "Source: routes/loans.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/loans.js"
+      }
+    },
+    "/api/loans/{id}/correct-last": {
+      "post": {
+        "tags": [
+          "loans"
+        ],
+        "operationId": "post_loans_id_correct_last",
+        "summary": "POST /api/loans/{id}/correct-last",
+        "description": "Source: routes/loans.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/loans.js"
+      }
+    },
+    "/api/loans/{id}/repay": {
+      "post": {
+        "tags": [
+          "loans"
+        ],
+        "operationId": "post_loans_id_repay",
+        "summary": "POST /api/loans/{id}/repay",
+        "description": "Source: routes/loans.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/loans.js"
+      }
+    },
+    "/api/loans/cash-flow": {
+      "get": {
+        "tags": [
+          "loans"
+        ],
+        "operationId": "get_loans_cash_flow",
+        "summary": "GET /api/loans/cash-flow",
+        "description": "Source: routes/loans.js. Request and response schemas are not fully specified in this generated inventory.",
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/loans.js"
+      }
+    },
     "/api/passkeys/{id}": {
       "delete": {
         "tags": [
