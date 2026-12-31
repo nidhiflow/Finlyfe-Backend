@@ -26,3 +26,20 @@ test('already-recorded loans preserve their original received date without accru
   assert.throws(()=>loanDetails({...base,mode:'new'},'2026-01-01'));
   assert.throws(()=>loanDetails({...base,dueDate:'2024-12-31'},'2026-01-01'));
 });
+test('year boundaries and maturity never reset open principal or accrued interest',()=>{
+  const d=loanDetails({principal:300000,mode:'new',annualRate:10,startDate:'2025-01-01',dueDate:'2026-01-01',fundingId:'bank'},'2026-01-01');
+  const account={id:'loan',name:'Gold Loan',loan_details:d};
+  const events=[{id:'repay:principal',loan_account_id:'loan',loan_event:'principal',amount:100000,date:dayInstant('2025-07-01')}];
+  const december=loanProjection(account,events,'2025-12-31');
+  const january=loanProjection(account,events,'2026-01-01');
+  const nextYear=loanProjection(account,events,'2027-01-01');
+  for(const l of [december,january,nextYear]){assert.equal(l.outstanding,200000);assert.notEqual(l.status,'closed');}
+  assert.ok(january.estimatedInterest>december.estimatedInterest);
+  assert.equal(Math.round((nextYear.estimatedInterest-january.estimatedInterest)*100),2000000);
+  assert.equal(nextYear.status,'overdue');
+  const settledEvents=[...events,{id:'final:principal',loan_account_id:'loan',loan_event:'principal',amount:200000,date:dayInstant('2026-01-01')}];
+  const pending=loanProjection(account,settledEvents,'2027-01-01');
+  assert.equal(pending.outstanding,0);assert.equal(pending.status,'settlement_due');assert.ok(pending.estimatedInterest>0);
+  const closed=loanProjection({...account,loan_details:{...d,closedAt:'2026-01-01'}},settledEvents,'2027-01-01');
+  assert.equal(closed.status,'closed');assert.equal(closed.estimatedInterest,null);
+});

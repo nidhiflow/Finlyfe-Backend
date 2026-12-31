@@ -84,6 +84,23 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.deepEqual(january.cashFlow,{income:300000,expense:0,investment:0,balance:300000,loans:{proceeds:300000,principal:0,interest:0}});
     const july=(await c('/stats/monthly-balance?month=2025-07')).body;
     assert.deepEqual(july.cashFlow,{income:0,expense:105000,investment:0,balance:-105000,loans:{proceeds:0,principal:100000,interest:5000}});
+    // Carry-forward only controls monthly display, never the loan ledger.
+    const loanBefore=(await c('/loans')).body.find(l=>l.id===id);
+    for(const month of ['2025-12','2026-01','2027-01']){
+      for(const enabled of [true,false]){
+        const response=await c('/stats/monthly-balance','PUT',{month,enabled});
+        assert.equal(response.status,200,JSON.stringify(response.body));
+        const m=response.body;
+        assert.equal(m.enabled,enabled);
+        assert.equal(m.liquidOpening,205000);
+        const loanAccount=m.accounts.find(a=>a.id===id);
+        assert.equal(loanAccount.opening,-200000);assert.equal(loanAccount.closing,-200000);
+        assert.deepEqual(m.cashFlow,{income:0,expense:0,investment:0,balance:0,loans:{proceeds:0,principal:0,interest:0}});
+        const current=(await c('/loans')).body.find(l=>l.id===id);
+        assert.deepEqual(current,loanBefore);
+        assert.equal(await bank(),205000);assert.equal(await debt(),-200000);
+      }
+    }
     const txs=(await c('/transactions')).body;assert.equal(txs.length,3);
     assert.equal((await c('/transactions/'+encodeURIComponent(txs[0].id),'DELETE')).status,409);
     assert.equal((await c('/transactions/'+encodeURIComponent(txs[0].id),'PUT',{amount:100})).status,409);
