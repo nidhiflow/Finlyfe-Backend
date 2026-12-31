@@ -26,13 +26,22 @@ export const cashFlowSelect = `COALESCE(SUM(t.amount) FILTER (WHERE t.type='inco
   COALESCE(SUM(t.amount) FILTER (WHERE ${savingsAllocationSql()}),0) AS savings,
   COALESCE(SUM(t.amount) FILTER (WHERE ${investmentAllocationSql()}),0) AS direct_invested,
   COALESCE(SUM(t.amount) FILTER (WHERE (${investmentDirectionSql})='in'),0) AS transferred_invested,
-  COALESCE(SUM(t.amount) FILTER (WHERE (${investmentDirectionSql})='out'),0) AS withdrawn`;
+  COALESCE(SUM(t.amount) FILTER (WHERE (${investmentDirectionSql})='out'),0) AS withdrawn,
+  COALESCE(SUM(t.amount) FILTER (WHERE t.loan_event='disbursement' AND t.loan_account_id IS NOT NULL AND t.type='transfer'),0) AS loan_proceeds,
+  COALESCE(SUM(t.amount) FILTER (WHERE t.loan_event='principal' AND t.loan_account_id IS NOT NULL AND t.type='transfer'),0) AS loan_principal,
+  COALESCE(SUM(t.amount) FILTER (WHERE t.loan_event='interest' AND t.loan_account_id IS NOT NULL AND t.type='expense'),0) AS loan_interest`;
 export const money = n => Math.round((Number(n)||0)*100)/100;
 export function cashFlowSummary(row) {
   const income=money(row.income),expense=money(row.expense),savings=money(row.savings);
   const directInvested=money(row.direct_invested),transferredInvested=money(row.transferred_invested),withdrawn=money(row.withdrawn);
   const invested=money(directInvested+transferredInvested),totalOutflow=money(expense+savings+invested);
-  return {income,expense,savings,invested,withdrawn,directInvested,transferredInvested,totalOutflow,
+  // The original totals are earned income/spending for score, budgets and existing clients.
+  // Cash-flow totals additionally include loan distributions and principal repayments exactly once.
+  const loans={proceeds:money(row.loan_proceeds),principal:money(row.loan_principal),interest:money(row.loan_interest)};
+  const cashIncome=money(income+loans.proceeds),cashExpense=money(expense+loans.principal);
+  const investment=money(savings+invested-withdrawn);
+  const cashFlow={income:cashIncome,expense:cashExpense,investment,balance:money(cashIncome-cashExpense-investment),loans};
+  return {income,expense,savings,invested,withdrawn,directInvested,transferredInvested,totalOutflow,cashFlow,
     legacyAllocated:money(savings+directInvested),balance:money(income-totalOutflow+withdrawn)};
 }
 // Real account balances are tracked separately from the selected period's available income.

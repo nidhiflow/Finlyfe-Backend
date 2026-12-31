@@ -71,11 +71,13 @@ export async function getMonthlyBalance(userId,month) {
     });
     const sum=key=>accounts.reduce((s,a)=>s+Math.round(a[key]*100),0)/100;
     const summary=cashFlowSummary(totals);
-    const liquidClosing=money(accounts.filter(a=>isLiquidAccount(a.type)).reduce((sum,a)=>sum+a.closing,0));
+    const liquidAccounts=accounts.filter(a=>isLiquidAccount(a.type));
+    const liquidClosing=money(liquidAccounts.reduce((sum,a)=>sum+a.closing,0));
+    const liquidOpening=money(liquidAccounts.reduce((sum,a)=>sum+a.opening,0));
     const opening=sum('opening'),newOpening=sum('newOpening'),movement=sum('movement'),closing=sum('closing');
     await client.query('COMMIT');
     return {month,calendar:FINANCIAL_TIME_ZONE,...choice,canSetAutomatic:month===current,automatic,nextMonth:next,
-      ...summary,opening,newOpening,movement,closing,liquidClosing,
+      ...summary,opening,newOpening,movement,closing,liquidOpening,liquidClosing,
       unallocatedDifference:money(summary.income-summary.expense-summary.savings-summary.directInvested-movement),displayBalance:choice.enabled?closing:summary.balance,accounts};
   }catch(err){await client.query('ROLLBACK');throw err;}finally{client.release();}
 }
