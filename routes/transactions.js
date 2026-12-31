@@ -40,7 +40,9 @@ router.get('/', async (req, res) => {
       params.push(category_id);
     }
     if (type) {
-      if(type==='expense')sql+=` AND t.type IN ('expense','savings')`;
+      if(type==='expense')sql+=` AND (t.type IN ('expense','savings') OR t.loan_event='principal')`;
+      else if(type==='income')sql+=` AND (t.type='income' OR t.loan_event='disbursement')`;
+      else if(type==='transfer')sql+=` AND t.type='transfer' AND t.loan_event IS NULL`;
       else if(type==='savings')sql+=` AND ${savingsAllocationSql()}`;
       else {sql += ` AND t.type = $${idx++}`;params.push(type);}
     }
@@ -97,7 +99,7 @@ router.patch('/:id/recurrence',(req,res,next)=>req.body.status==='active'?requir
     // Compare schedule state to avoid overwriting a worker update after a read.
     const result = await query(`UPDATE transactions SET status = $1, next_due_date = $2
       WHERE id = $3 AND user_id = $4 AND is_recurring = true AND status IS NOT DISTINCT FROM $5
-      AND next_due_date IS NOT DISTINCT FROM $6 RETURNING *`, [status, nextDue, t.id, req.userId, t.status, t.next_due_date]);
+      AND loan_event IS NULL AND next_due_date IS NOT DISTINCT FROM $6 RETURNING *`, [status, nextDue, t.id, req.userId, t.status, t.next_due_date]);
     if (!result.rowCount) return res.status(409).json({ error: 'Schedule changed; reload and try again' });
     res.json(mapTransactionRow(result.rows[0]));
   } catch (err) { console.error('Recurrence status:', err.message); res.status(500).json({ error: 'Could not update schedule' }); }
@@ -246,7 +248,7 @@ router.post('/', async (req, res) => {
     const requestId=req.body.request_id;
     if(requestId!=null&&(typeof requestId!=='string'||!/^[-_a-zA-Z0-9]{10,80}$/.test(requestId)))return res.status(400).json({error:'Invalid request ID'});
     const txId=requestId?'manual:'+createHash('sha256').update(req.userId+':'+requestId).digest('hex'):randomUUID();
-    const same=(row)=>['type','amount','category_id','subcategory_id','account_id','to_account_id','date','note','payment_method','is_recurring'].every(k=>k==='amount'?Number(row[k])===Number(t[k]):String(row[k]??'')===String(t[k]??''));
+    const same=(row)=>!row.loan_event&&['type','amount','category_id','subcategory_id','account_id','to_account_id','date','note','payment_method','is_recurring'].every(k=>k==='amount'?Number(row[k])===Number(t[k]):String(row[k]??'')===String(t[k]??''));
     const prior=(await query('SELECT * FROM transactions WHERE id=$1 AND user_id=$2',[txId,req.userId])).rows[0];
     if(prior)return same(prior)?res.json(mapTransactionRow(prior)):res.status(409).json({error:'This draft was already saved with different details. Check your ledger.'});
     if (t.photo) t.photo = await uploadImage(t.photo);
@@ -278,7 +280,7 @@ router.put('/:id', async (req, res) => {
     // Compare schedule state to avoid undoing another concurrent scheduler update.
     const result = await query(`UPDATE transactions SET ${fields.map((k,i) => k + ' = $' + (i+1)).join(', ')}
       WHERE id = $${fields.length+1} AND user_id = $${fields.length+2}
-      AND next_due_date IS NOT DISTINCT FROM $${fields.length+3}
+      AND loan_event IS NULL AND next_due_date IS NOT DISTINCT FROM $${fields.length+3}
       AND status IS NOT DISTINCT FROM $${fields.length+4} RETURNING *`,
       [...values, old.id, req.userId, old.next_due_date, old.status]);
     if (!result.rowCount) return res.status(409).json({ error: 'Transaction changed; reload and try again' });

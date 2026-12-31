@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {validDay,FINANCIAL_TIME_ZONE} from './financialCalendar.js';
 export const roundMoney=n=>Math.round(n*100)/100;
 export const financialDay=(date=new Date())=>new Intl.DateTimeFormat('en-CA',{timeZone:FINANCIAL_TIME_ZONE,year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
@@ -30,10 +31,14 @@ export function loanDetails(input,today=financialDay()){
   if(!['Gold','Home','Car','Personal','Education','Business','Other'].includes(kind))throw Error('Select a loan type');
   return {principal,opening,mode,annualRate,receivedDate,startDate,dueDate:dueDate||null,reference,kind,closedAt:null,fundingId:mode==='new'?input.fundingId:null};
 }
+// A linked legacy expense retains its original transaction ID (and bookmarks).
+export const isExpenseLinkId=id=>typeof id==='string'&&/^(?:manual:[a-f0-9]{64}|[a-f0-9]{64}:\d+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(id);
+export const expenseLinkKey=id=>createHash('sha256').update('expense-link:'+id).digest('hex');
+export const repaymentRequest=e=>e.id.startsWith('loan:')?e.id.split(':')[1]:expenseLinkKey(e.id);
 export function lastRepayment(events){
   const candidates=events.filter(e=>['principal','interest'].includes(e.loan_event)).sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)||b.id.localeCompare(a.id));
   const first=candidates[0];if(!first)return null;
-  const request=first.id.split(':')[1],group=candidates.filter(e=>e.id.startsWith('loan:'+request+':'));
+  const request=repaymentRequest(first),group=candidates.filter(e=>repaymentRequest(e)===request);
   return {request,date:financialDay(new Date(first.date)),principal:group.reduce((s,e)=>s+(e.loan_event==='principal'?Number(e.amount):0),0),interest:group.reduce((s,e)=>s+(e.loan_event==='interest'?Number(e.amount):0),0)};
 }
 export function loanProjection(account,events,today=financialDay()){
@@ -78,7 +83,7 @@ export function validateLoanSnapshot(accounts,transactions){
   for(const t of transactions){
     const from=byId.get(t.account_id),to=byId.get(t.to_account_id),loan=byId.get(t.loan_account_id);
     if(t.loan_event!=null||t.loan_account_id!=null){
-      if(!loan?.loan_details||!['disbursement','principal','interest'].includes(t.loan_event)||t.is_recurring||!t.id.startsWith('loan:')||financialDay(new Date(t.date))<loan.loan_details.startDate||financialDay(new Date(t.date))>financialDay())throw Error('Invalid loan transaction');
+      if(!loan?.loan_details||!['disbursement','principal','interest'].includes(t.loan_event)||t.is_recurring||(!t.id.startsWith('loan:')&&!(t.loan_event!=='disbursement'&&isExpenseLinkId(t.id)))||financialDay(new Date(t.date))<loan.loan_details.startDate||financialDay(new Date(t.date))>financialDay())throw Error('Invalid loan transaction');
       const valid=t.loan_event==='disbursement'?t.type==='transfer'&&t.account_id===loan.id&&fundingAccount(to):
         t.loan_event==='principal'?t.type==='transfer'&&t.to_account_id===loan.id&&fundingAccount(from):
         t.type==='expense'&&fundingAccount(from)&&!t.to_account_id;
