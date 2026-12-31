@@ -1262,6 +1262,35 @@
         "x-source-file": "routes/loans.js"
       }
     },
+    "/api/loans/{id}/link-expense": {
+      "post": {
+        "tags": [
+          "loans"
+        ],
+        "operationId": "post_loans_id_link_expense",
+        "summary": "POST /api/loans/{id}/link-expense",
+        "description": "Source: routes/loans.js. Request and response schemas are not fully specified in this generated inventory.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "2XX": {
+            "description": "Successful response; see route implementation and integration tests."
+          },
+          "default": {
+            "description": "Error response; see route implementation."
+          }
+        },
+        "x-source-file": "routes/loans.js"
+      }
+    },
     "/api/loans/{id}/repay": {
       "post": {
         "tags": [
