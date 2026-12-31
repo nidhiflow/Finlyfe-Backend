@@ -7,7 +7,7 @@ import { validPaymentMethod, isLegacyDigitalAccount, isStandardPaymentMethod } f
 import { validateTransaction } from '../services/transactionValidation.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
 import { query, pool } from '../db/index.js';
-import {isLegacyAllocation,legacyAllocationSql,expenseSql,investmentDirectionSql,COST_SUBCATEGORIES} from '../services/cashFlow.js';
+import {allocationKind,savingsAllocationSql,investmentDirectionSql} from '../services/cashFlow.js';
 import { uploadImage, deleteImage } from '../services/cloudinary.js';
 import { authenticateToken } from '../middleware/auth.js';
 
@@ -17,10 +17,8 @@ router.use(authenticateToken);
 
 function mapTransactionRow(row) {
   if (!row) return row;
-  if (isLegacyAllocation(row) && row.type === 'expense') {
-    return { ...row, type: 'savings' };
-  }
-  return row;
+  const kind=allocationKind(row);
+  return {...row, type:kind?'expense':row.type, allocation_kind:kind};
 }
 
 // Get all transactions
@@ -42,8 +40,8 @@ router.get('/', async (req, res) => {
       params.push(category_id);
     }
     if (type) {
-      if(type==='expense')sql+=` AND ${expenseSql()}`;
-      else if(type==='savings')sql+=` AND ${legacyAllocationSql()}`;
+      if(type==='expense')sql+=` AND t.type IN ('expense','savings')`;
+      else if(type==='savings')sql+=` AND ${savingsAllocationSql()}`;
       else {sql += ` AND t.type = $${idx++}`;params.push(type);}
     }
     if (search) {
@@ -145,8 +143,8 @@ function buildTransaction(body, old = {}) {
   }
   if (Object.hasOwn(body, 'subcategoryId')) t.subcategory_id = body.subcategoryId;
   if (!t.type) t.type = 'expense';
-  // Existing explicit savings entries can be converted to a transfer, not created anew.
-  if (t.type === 'savings' && old.type!=='savings') throw Error('Use a transfer for savings or investments');
+  // The form records savings and investments as categorized expenses; keep old savings rows on edit.
+  if (t.type === 'savings' && old.type!=='savings') throw Error('Choose Expense → Savings to record a savings allocation');
   if(old.type==='savings' && t.type==='expense' && t.category_id===old.category_id && t.subcategory_id===old.subcategory_id)t.type='savings';
   t.is_recurring = t.is_recurring === true;
   t.auto_create = t.auto_create !== false;
@@ -192,11 +190,6 @@ async function validateReferences(t, userId, old = {}) {
     !(old.account_id===t.account_id && old.payment_method===t.payment_method))
     throw Error('Enable this payment method on the selected account first');
   if (t.type === 'transfer') return;
-  if(isLegacyAllocation(t)&&!(isLegacyAllocation(old)&&old.category_id===t.category_id&&old.subcategory_id===t.subcategory_id))
-    throw Error('Use Transfer to move money to your savings or investment account');
-  // Ambiguous top-level built-in investment purchases need a real destination.
-  if(t.type==='expense'&&t.category_id==='invest'&&!COST_SUBCATEGORIES.includes(t.subcategory_id)&&!(old.category_id==='invest'&&old.subcategory_id===t.subcategory_id))
-    throw Error('Choose an expense subcategory or use Transfer for an investment');
   if(t.category_id==='invest'&&t.subcategory_id==='iv12'&&t.type==='expense')return;
   const categoryType=t.type==='savings'?'expense':t.type;
   const catalog = await getCategoryCatalog(userId);

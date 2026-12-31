@@ -5,7 +5,7 @@ import { authenticateToken } from '../middleware/auth.js';
 import { appendDateRange, currentFinancialMonth, monthBounds } from '../services/financialCalendar.js';
 import { getMonthlyBalance, saveMonthlyBalanceChoice } from '../services/monthlyBalance.js';
 import { getCategoryCatalog } from '../services/categoryCatalog.js';
-import { legacyAllocationSql, expenseSql, accountJoins, cashFlowSelect, cashFlowSummary } from '../services/cashFlow.js';
+import { savingsAllocationSql, investmentAllocationSql, expenseSql, accountJoins, cashFlowSelect, cashFlowSummary } from '../services/cashFlow.js';
 
 const router = express.Router();
 
@@ -91,7 +91,7 @@ router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
   const { month, startDate, endDate } = req.query;
   try {
     let sql = `SELECT t.category_id,t.subcategory_id,
-       CASE WHEN ${legacyAllocationSql()} THEN 'savings' ELSE t.type END AS type,
+       CASE WHEN ${investmentAllocationSql()} THEN 'investment' WHEN ${savingsAllocationSql()} THEN 'savings' ELSE t.type END AS type,
        SUM(t.amount) AS total,c.name AS category_name,c.icon,c.color,sc.name AS subcategory_name
        FROM transactions t LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id
        LEFT JOIN categories sc ON t.subcategory_id = sc.id AND sc.user_id = t.user_id
