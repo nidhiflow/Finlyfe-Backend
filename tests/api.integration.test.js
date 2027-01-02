@@ -82,8 +82,13 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.deepEqual((await c('/stats/summary?startDate=2025-01-01&endDate=2025-12-31')).body,{income:0,expense:5000,savings:0,invested:0,withdrawn:0,directInvested:0,transferredInvested:0,totalOutflow:5000,legacyAllocated:0,balance:-5000,cashFlow:{income:300000,expense:105000,investment:0,balance:195000,loans:{proceeds:300000,principal:100000,interest:5000}}});
     const january=(await c('/stats/monthly-balance?month=2025-01')).body;
     assert.deepEqual(january.cashFlow,{income:300000,expense:0,investment:0,balance:300000,loans:{proceeds:300000,principal:0,interest:0}});
+    assert.equal(january.displayBalance,300000);
     const july=(await c('/stats/monthly-balance?month=2025-07')).body;
     assert.deepEqual(july.cashFlow,{income:0,expense:105000,investment:0,balance:-105000,loans:{proceeds:0,principal:100000,interest:5000}});
+    assert.equal(july.displayBalance,-105000);
+    const loanBreakdown=(await c('/stats/category-breakdown?month=2025-07')).body;
+    assert.equal(loanBreakdown.find(x=>x.category_id==='loans-out').total,5000);
+    assert.equal(loanBreakdown.find(x=>x.category_id==='loans-out').subcategories[0].name,'Loan interest');
     // Carry-forward only controls monthly display, never the loan ledger.
     const loanBefore=(await c('/loans')).body.find(l=>l.id===id);
     for(const month of ['2025-12','2026-01','2027-01']){
@@ -92,7 +97,7 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
         assert.equal(response.status,200,JSON.stringify(response.body));
         const m=response.body;
         assert.equal(m.enabled,enabled);
-        assert.equal(m.liquidOpening,205000);
+        assert.equal(m.liquidOpening,205000);assert.equal(m.displayBalance,enabled?205000:0);
         const loanAccount=m.accounts.find(a=>a.id===id);
         assert.equal(loanAccount.opening,-200000);assert.equal(loanAccount.closing,-200000);
         assert.deepEqual(m.cashFlow,{income:0,expense:0,investment:0,balance:0,loans:{proceeds:0,principal:0,interest:0}});
@@ -224,8 +229,8 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal(txs.length,5);assert.equal(txs.some(x=>Number(x.amount)===5000),false);
     const balances=(await c('/accounts')).body.map(x=>[x.id,x.balance]);
     const txCount=(await c('/transactions')).body.length;
-    const enable=await c('/stats/monthly-balance','PUT',{month:'2026-02',enabled:true});assert.equal(enable.status,200,JSON.stringify(enable.body));assert.equal(enable.body.displayBalance,82250);
-    for(let i=0;i<2;i++){const repeat=await c('/stats/monthly-balance','PUT',{month:'2026-02',enabled:true});assert.equal(repeat.body.displayBalance,82250);}
+    const enable=await c('/stats/monthly-balance','PUT',{month:'2026-02',enabled:true});assert.equal(enable.status,200,JSON.stringify(enable.body));assert.equal(enable.body.displayBalance,82750);assert.equal(enable.body.liquidClosing,83250);
+    for(let i=0;i<2;i++){const repeat=await c('/stats/monthly-balance','PUT',{month:'2026-02',enabled:true});assert.equal(repeat.body.displayBalance,82750);}
     assert.equal((await c('/stats/monthly-balance?month=2026-01')).body.enabled,false);
     assert.equal((await c('/stats/monthly-balance?month=2026-03')).body.opening,82250);
     assert.deepEqual((await c('/accounts')).body.map(x=>[x.id,x.balance]),balances);
@@ -418,6 +423,24 @@ test('isolated PostgreSQL: transaction, account, report and recurrence workflows
     assert.equal(afterMonth.liquidClosing,294000);
     assert.equal(afterMonth.unallocatedDifference,0);
 
+  });
+  await t.test('year-end card settlement is not double-spending; cash-flow display and liquidity stay distinct',async()=>{
+    await run("INSERT INTO users(id,name,email,password,subscription_tier) VALUES('card-carry','Card Carry','card-carry@example.invalid','x','Premium')");
+    await run("INSERT INTO accounts(id,user_id,name,type,balance,created_at) VALUES ('card-bank','card-carry','Bank','bank',10000,'2026-12-01'),('card-debt','card-carry','Credit','credit',0,'2026-12-01')");
+    const headers={Authorization:'Bearer '+jwt.sign({id:'card-carry'},process.env.JWT_SECRET,{expiresIn:'1h'})};
+    const c=(path,method='GET',body)=>call(path,method,body,true,headers);
+    const purchase=await c('/transactions','POST',{type:'expense',amount:2000.35,date:'2026-12-31T18:29:59Z',account_id:'card-debt',category_id:'food',subcategory_id:'fd1'});
+    assert.equal(purchase.status,201,JSON.stringify(purchase.body));
+    const settlement=await c('/transactions','POST',{type:'transfer',amount:2000.35,date:'2026-12-31T18:30:01Z',account_id:'card-bank',to_account_id:'card-debt'});
+    assert.equal(settlement.status,201,JSON.stringify(settlement.body));
+    const december=(await c('/stats/monthly-balance?month=2026-12')).body;
+    assert.equal(december.cashFlow.expense,2000.35);
+    const jan=(await c('/stats/monthly-balance?month=2027-01')).body;
+    assert.equal(jan.cashFlow.expense,0);assert.equal(jan.displayBalance,0);
+    const enabled=(await c('/stats/monthly-balance','PUT',{month:'2027-01',enabled:true})).body;
+    assert.equal(enabled.liquidOpening,10000);assert.equal(enabled.liquidClosing,7999.65);
+    assert.equal(enabled.displayBalance,10000);assert.equal(enabled.cashFlow.balance,0);
+    assert.equal((await c('/transactions')).body.length,2);
   });
   await t.test('worker catches up once and preserves history on stop',async()=>{
     const past=new Date(Date.now()-3*86400000).toISOString();
