@@ -78,6 +78,6 @@ export async function getMonthlyBalance(userId,month) {
     await client.query('COMMIT');
     return {month,calendar:FINANCIAL_TIME_ZONE,...choice,canSetAutomatic:month===current,automatic,nextMonth:next,
       ...summary,opening,newOpening,movement,closing,liquidOpening,liquidClosing,
-      unallocatedDifference:money(summary.income-summary.expense-summary.savings-summary.directInvested-movement),displayBalance:choice.enabled?closing:summary.balance,accounts};
+      unallocatedDifference:money(summary.income-summary.expense-summary.savings-summary.directInvested-movement),displayBalance:money(summary.cashFlow.balance+(choice.enabled?liquidOpening:0)),accounts};
   }catch(err){await client.query('ROLLBACK');throw err;}finally{client.release();}
 }
