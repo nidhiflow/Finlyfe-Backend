@@ -90,7 +90,11 @@ router.get('/finly-score',requirePremium('stats'),async (req, res) => {
 router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
   const { month, startDate, endDate } = req.query;
   try {
-    let sql = `SELECT t.category_id,t.subcategory_id,
+    // Older direct loan repayments may have no user category. Classify only
+    // those interest entries in reporting, without rewriting the ledger or
+    // overriding a category explicitly chosen by the user.
+    let sql = `SELECT CASE WHEN t.loan_event='interest' AND t.category_id IS NULL THEN 'loans-out' ELSE t.category_id END AS category_id,
+       CASE WHEN t.loan_event='interest' AND t.category_id IS NULL THEN 'loan-interest' ELSE t.subcategory_id END AS subcategory_id,
        CASE WHEN ${investmentAllocationSql()} THEN 'investment' WHEN ${savingsAllocationSql()} THEN 'savings' ELSE t.type END AS type,
        SUM(t.amount) AS total,c.name AS category_name,c.icon,c.color,sc.name AS subcategory_name
        FROM transactions t LEFT JOIN categories c ON t.category_id = c.id AND c.user_id=t.user_id
@@ -98,7 +102,7 @@ router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
        WHERE t.user_id = $1 AND t.type IN ('income','expense','savings')`;
     const params = [req.userId];
     sql=appendDateRange(sql,params,{month,startDate,endDate});
-    sql += ` GROUP BY t.category_id,t.subcategory_id,3,c.name,c.icon,c.color,sc.name ORDER BY total DESC`;
+    sql += ` GROUP BY 1,2,3,c.name,c.icon,c.color,sc.name ORDER BY total DESC`;
     const [result, catalog] = await Promise.all([query(sql, params), getCategoryCatalog(req.userId)]);
     const groups = new Map();
     for (const row of result.rows) {
@@ -113,7 +117,7 @@ router.get('/category-breakdown',requirePremium('stats'),async (req, res) => {
       const group = groups.get(key); const amount = Number(row.total);
       group.total += amount;
       group.subcategories.push({ subcategory_id: row.subcategory_id,
-        name: local?.subs?.find(s => s.id === row.subcategory_id)?.name || row.subcategory_name || "Uncategorized", total: amount });
+        name: local?.subs?.find(s => s.id === row.subcategory_id)?.name || row.subcategory_name || (row.subcategory_id==='loan-interest'?'Loan interest':"Uncategorized"), total: amount });
     }
     const breakdown = [...groups.values()].sort((a,b) => b.total - a.total);
     res.json(breakdown);
